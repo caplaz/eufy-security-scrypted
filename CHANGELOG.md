@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-01
+
 ### Fixed
 
 - **Solar battery cameras behind a HomeBase flapped Rebroadcast's prebuffer** ([#53](https://github.com/caplaz/eufy-security-scrypted/pull/53)): Rebroadcast keeps a continuous prebuffer for battery cameras that report Charging with at least 20% battery, and stops it when charging stops. A solar camera's charge state flaps at dawn and dusk, so the prebuffer started and stopped repeatedly. While it ran, it held the HomeBase's single P2P stream slot, and the station's other cameras got `slot busy`. Battery cameras behind a HomeBase no longer expose the Charger interface, so Rebroadcast serves them on demand. Standalone battery cameras keep Charger. Scrypted and HomeKit no longer show a charging indicator for these cameras, but the battery level remains.

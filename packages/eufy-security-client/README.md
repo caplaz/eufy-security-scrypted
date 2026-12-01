@@ -2,7 +2,7 @@
 
 TypeScript WebSocket client for a running [eufy-security-ws](https://github.com/bropat/eufy-security-ws) server. The server handles the Eufy account, device protocols, and P2P connections; this package provides commands, typed events, and connection state for Node.js applications.
 
-Package version **0.4.1** requires Node.js **≥18.0.0**. The repository's [Docker Compose configuration](../../docker/docker-compose.yml) pins `eufy-security-ws:3.1.0`. The client requires API schema 13 or newer and prefers schema 21; schema negotiation does not guarantee every command is supported by every device or server version.
+This package requires Node.js **≥18.0.0**. The repository's [Docker Compose configuration](../../docker/docker-compose.yml) pins `eufy-security-ws:3.1.0`. The client requires API schema 13 or newer and prefers schema 21; schema negotiation does not guarantee every command is supported by every device or server version.
 
 ## Install and start the server
 

@@ -18,7 +18,7 @@ Eufy integration involves account authentication, device-specific commands, encr
 
 Legacy RSA padding compatibility has been a motivation for this architecture. Compatibility depends on the upstream library, Node.js/OpenSSL build, device, and server configuration. This package does not establish that all direct Eufy communication fails above one Node.js version, nor does it provide a cryptographic workaround inside the application. Use the server release and runtime supported by the upstream project rather than selecting an obsolete Node.js release based on an old compatibility table.
 
-The repository's [Docker Compose file](../../docker/docker-compose.yml) pins `eufy-security-ws:3.1.0`. See the [Docker guide](../../docker/README.md) for credentials, persistent data, and startup instructions. Client package version **0.4.1** has a declared Node.js minimum of **18.0.0**. Its API manager requires server schema 13 or newer and prefers schema 21; review and test compatibility when changing server versions.
+The repository's [Docker Compose file](../../docker/docker-compose.yml) pins `eufy-security-ws:3.1.0`. See the [Docker guide](../../docker/README.md) for credentials, persistent data, and startup instructions. Client package version **0.5.0** has a declared Node.js minimum of **18.0.0**. Its API manager requires server schema 13 or newer and prefers schema 21; review and test compatibility when changing server versions.
 
 ## What the client handles
 
