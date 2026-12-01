@@ -54,6 +54,8 @@ The plugin receives decrypted livestream data over WebSocket and exposes local T
 
 Several viewers can share a camera's stream. A shared HomeBase is coordinated as a single camera-stream slot: a live request may preempt another camera after its warm-up guard, while background thumbnail work never interrupts a holder. Opening many battery cameras at once can therefore cause contention. When consumers leave, the upstream session can linger briefly rather than stopping on every Rebroadcast reconnect.
 
+Battery cameras behind a HomeBase do not expose the `Charger` interface, so Rebroadcast serves them on demand instead of keeping a continuous prebuffer. Without this, a solar camera's charging state would start and stop a prebuffer at dawn and dusk, and that prebuffer would hold the shared slot while it ran. The trade-off is that Scrypted and HomeKit no longer show a charging indicator for these cameras; battery level remains available. A battery camera that is its own station keeps `Charger`.
+
 P2P snapshots use the last cached keyframe, converted to JPEG. They do not wake the camera on demand; before any cached frame exists, the plugin returns a placeholder. A stale snapshot does not prove that a live stream is currently working. Background Thumbnail Refresh can wake an idle camera when its HomeBase slot is free, trading battery use for fresher tiles. Choose `Off` or a longer interval for battery/LTE cameras.
 
 ### Direct RTSP streaming
@@ -63,6 +65,15 @@ For cameras that support NAS/RTSP, enable it in the Eufy Security app. The plugi
 When NAS activation is enabled, live viewers and snapshot captures share one activation. The plugin stops only sessions it started, after the last consumer leaves or the device is disposed. Activated live streams use a local MPEG-TS connection with FFmpeg copying the camera's video and optional audio streams without encoding. Closing that connection releases the consumer; unused stream descriptors expire after 30 seconds. Sources without NAS activation retain the direct RTSP descriptor.
 
 If no recent keyframe is cached, an RTSP snapshot activates the stream as needed and captures a real JPEG. Capture is bounded to 15 seconds or the requested timeout, whichever is shorter. A failed capture falls back to the existing cached-image/placeholder service, and capture resources are released. Camera and firmware support still determine the available video and audio.
+
+### 0.5.0 changes
+
+- Direct RTSP streaming for cameras with NAS/RTSP enabled; live views and snapshots share one activation and skip the HomeBase P2P slot.
+- Events keep arriving after the companion server reconnects; the client re-sends `start_listening` once the schema is set.
+- A HomeBase cold start that delivers no frames is retried once before the station is recycled.
+- Battery cameras behind a HomeBase stay on demand instead of exposing `Charger`, so a solar camera's charging state cannot hold the shared slot. Battery level remains; the charging indicator is gone.
+
+See the [release notes and contributor credits](../../CHANGELOG.md#050---2026-12-01).
 
 ### 0.4.1 reliability fixes
 
@@ -171,6 +182,6 @@ See the [architecture guide](ARCHITECTURE.md) for code ownership and the [client
 
 ## Credits and license
 
-Built on [eufy-security-ws](https://github.com/bropat/eufy-security-ws) by [@bropat](https://github.com/bropat) and [Scrypted](https://www.scrypted.app/). Thanks to [@realAbitbol](https://github.com/realAbitbol), [@engim4-git](https://github.com/engim4-git), and [@jeepster5](https://github.com/jeepster5) for the fixes and diagnostics included in 0.4.1; see the [changelog](../../CHANGELOG.md) for earlier contributors.
+Built on [eufy-security-ws](https://github.com/bropat/eufy-security-ws) by [@bropat](https://github.com/bropat) and [Scrypted](https://www.scrypted.app/). Thanks to [@resonaura](https://github.com/resonaura) for direct RTSP streaming and to [@Konstantin-mp](https://github.com/Konstantin-mp) for the reconnect and HomeBase prebuffer fixes in 0.5.0, and to [@realAbitbol](https://github.com/realAbitbol), [@engim4-git](https://github.com/engim4-git), and [@jeepster5](https://github.com/jeepster5) for the fixes and diagnostics included in 0.4.1; see the [changelog](../../CHANGELOG.md) for other contributors.
 
 [MIT License](LICENSE).

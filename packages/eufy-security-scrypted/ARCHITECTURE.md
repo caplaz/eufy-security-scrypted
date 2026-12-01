@@ -1,6 +1,6 @@
 # Plugin architecture
 
-This guide describes the code used for the 0.4.1 release. For installation and camera settings, use the [plugin README](README.md); for builds and releases, use the [repository README](../../README.md).
+This guide describes the code in the current release. For installation and camera settings, use the [plugin README](README.md); for builds and releases, use the [repository README](../../README.md).
 
 ## Device hierarchy and data flow
 
