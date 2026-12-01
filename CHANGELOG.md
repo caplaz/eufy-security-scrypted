@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Solar battery cameras behind a HomeBase flapped Rebroadcast's prebuffer** ([#53](https://github.com/caplaz/eufy-security-scrypted/pull/53)): Rebroadcast keeps a continuous prebuffer for battery cameras that report Charging with at least 20% battery, and stops it when charging stops. A solar camera's charge state flaps at dawn and dusk, so the prebuffer started and stopped repeatedly. While it ran, it held the HomeBase's single P2P stream slot, and the station's other cameras got `slot busy`. Battery cameras behind a HomeBase no longer expose the Charger interface, so Rebroadcast serves them on demand. Standalone battery cameras keep Charger. Scrypted and HomeKit no longer show a charging indicator for these cameras, but the battery level remains.
 - **Events stop after an eufy-security-ws restart** ([#52](https://github.com/caplaz/eufy-security-scrypted/pull/52)): After an automatic reconnect the client re-sends `start_listening` once the schema is set, so the new connection keeps receiving property changes, motion events, event pictures and livestream data. Before, nothing arrived until the plugin was restarted.
 - **HomeBase cold start retried once before a station recycle** ([#49](https://github.com/caplaz/eufy-security-scrypted/issues/49)): A camera behind a HomeBase can take longer than the 5 s upstream no-data limit to wake, so the first start often delivers no frames. The plugin now sends one bounded retry (with a shorter second window) before declaring the upstream wedged, instead of recycling the station on the first empty start.
 - **H.264 compatibility stream no longer disappears after an empty start** ([#49](https://github.com/caplaz/eufy-security-scrypted/issues/49)): Session verification resets on a new P2P session, which removed `p2p-h264` from the advertised stream list and made Scrypted drop the compatibility rebroadcast, leaving HomeKit to re-request raw H.265. In `Force` mode the option now remains while the last known codec is H.265, without advertising a stale codec on the native stream.
@@ -19,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Contributors
 
-Thanks to [@resonaura](https://github.com/resonaura) for adding direct RTSP streaming, including the activation lifecycle and its tests, and to [@Konstantin-mp](https://github.com/Konstantin-mp) for the reconnect fix that keeps events flowing after a eufy-security-ws restart.
+Thanks to [@resonaura](https://github.com/resonaura) for adding direct RTSP streaming, including the activation lifecycle and its tests, and to [@Konstantin-mp](https://github.com/Konstantin-mp) for the reconnect fix that keeps events flowing after a eufy-security-ws restart and for keeping battery cameras behind a HomeBase on demand in Rebroadcast.
 
 ## [0.4.1] - 2026-10-28
 
