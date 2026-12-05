@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stale "already running" reply reset the cold-start budget** ([#49](https://github.com/caplaz/eufy-security-scrypted/issues/49)): When eufy-security-ws reports a stream as running but delivers no video (seen after a stop), the plugin treated the reply as success, cleared the no-data counter and armed no timer, so recovery waited for the 18 s mid-session watchdog. The attempt now stays in the budget and is re-checked on the 10 s retry window.
+
 ## [0.5.0] - 2026-12-01
 
 ### Fixed
