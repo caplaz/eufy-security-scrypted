@@ -2786,12 +2786,13 @@ describe("StreamServer", () => {
   });
 
   describe("livestream state-desync error handling", () => {
-    it("treats device_livestream_already_running on start as success (no retry churn / no wedge)", async () => {
+    it("retries a stale already-running start on the retry window instead of waiting for the watchdog", async () => {
       // The pre-flight isLivestreaming() check can return a stale "false"
       // while the server actually has the stream running; startLivestream then
-      // rejects with "already running". That must be treated as success (the
-      // stream we want IS up) — not retried, which would churn the HomeBase's
-      // single P2P slot and escalate to a spurious wedge/recycle.
+      // rejects with "already running". When the server's state is stale (no
+      // video arrives), treating it as success used to reset the cold-start
+      // counter and hide it until the 18s mid-session watchdog fired. It must
+      // stay in the attempt budget and be re-checked on the 10s retry window.
       jest.useFakeTimers();
       const startLivestream = jest
         .fn()
@@ -2814,23 +2815,72 @@ describe("StreamServer", () => {
         serialNumber: "TEST123",
       });
       const streamErrors: unknown[] = [];
-      const wedges: unknown[] = [];
+      const wedges: Array<{ reason: string; attempts?: number }> = [];
       s.on("streamError", (e) => streamErrors.push(e));
-      s.on("upstreamWedged", (e) => wedges.push(e));
+      s.on("upstreamWedged", (e: any) => wedges.push(e));
 
       // Drive ensureLivestreamState directly (no TCP server needed).
       (s as any).livestreamIntendedState = true;
       const p = (s as any).ensureLivestreamState();
-      // Fast-forward well past the retry window (retryDelay 5s × 2).
-      await jest.advanceTimersByTimeAsync(12000);
+      await jest.advanceTimersByTimeAsync(10000);
       await p;
 
-      // Exactly one start attempt, no failure escalation, session anchored so
-      // the mid-session wedge watchdog can still fire if no data arrives.
-      expect(startLivestream).toHaveBeenCalledTimes(1);
+      // One retry on the short window, no failure escalation, session
+      // anchored so the watchdog can still fire if data never arrives.
+      expect(startLivestream).toHaveBeenCalledTimes(2);
       expect(streamErrors).toHaveLength(0);
       expect(wedges).toHaveLength(0);
       expect((s as any).livestreamSessionStartedAt).toBeGreaterThan(0);
+
+      // The second stale start exhausts the budget and escalates to a
+      // station recycle on the next window.
+      await jest.advanceTimersByTimeAsync(10000);
+      expect(wedges).toHaveLength(1);
+      expect(wedges[0].reason).toBe("cold-start-counter-maxed");
+      expect(wedges[0].attempts).toBe(2);
+
+      jest.useRealTimers();
+    });
+
+    it("keeps a genuinely running stream without retrying", async () => {
+      // Same race, but the server really is streaming: the re-check reports
+      // it running, so no extra start and no wedge.
+      jest.useFakeTimers();
+      const startLivestream = jest
+        .fn()
+        .mockRejectedValue(
+          new Error("Command failed: device_livestream_already_running"),
+        );
+      // First check is the stale pre-flight that triggers the start; the
+      // re-check after the race reports the stream genuinely running.
+      let statusChecks = 0;
+      const deviceApi = {
+        startLivestream,
+        stopLivestream: jest.fn().mockResolvedValue({}),
+        isLivestreaming: jest.fn().mockImplementation(async () => ({
+          livestreaming: ++statusChecks > 1,
+        })),
+      };
+      const wsClient = {
+        addEventListener: jest.fn().mockReturnValue(() => {}),
+        commands: { device: jest.fn().mockReturnValue(deviceApi) },
+      };
+      const s = new StreamServer({
+        port: testPort,
+        host: "127.0.0.1",
+        wsClient: wsClient as any,
+        serialNumber: "TEST123",
+      });
+      const wedges: unknown[] = [];
+      s.on("upstreamWedged", (e) => wedges.push(e));
+
+      (s as any).livestreamIntendedState = true;
+      const p = (s as any).ensureLivestreamState();
+      await jest.advanceTimersByTimeAsync(10000);
+      await p;
+
+      expect(startLivestream).toHaveBeenCalledTimes(1);
+      expect(wedges).toHaveLength(0);
 
       jest.useRealTimers();
     });

@@ -1347,18 +1347,7 @@ export class StreamServer extends EventEmitter {
             this.consecutiveNoDataStarts < this.MAX_NO_DATA_STARTS
               ? this.COLD_START_STALE_THRESHOLD_MS
               : this.COLD_START_RETRY_WINDOW_MS;
-          this.startStopTimeout = setTimeout(() => {
-            if (this.livestreamIntendedState && !this.livestreamActualState) {
-              this.logger.warn(
-                `⚠️ No video data ${waitMs / 1000}s after startLivestream (consecutive-no-data=${this.consecutiveNoDataStarts}/${this.MAX_NO_DATA_STARTS}) — ${
-                  this.consecutiveNoDataStarts < this.MAX_NO_DATA_STARTS
-                    ? "retrying"
-                    : "escalating to wedge/recycle"
-                }`,
-              );
-              this.ensureLivestreamState();
-            }
-          }, waitMs);
+          this.armColdStartEscalation(waitMs);
         } else if (this.livestreamIntendedState && actualStreamingStatus) {
           // Stream is already running and we want it running - all good.
           // Set the session anchor if it's not already set so the
@@ -1426,20 +1415,22 @@ export class StreamServer extends EventEmitter {
         // return a stale "false" while the server actually has the stream
         // running (a state desync seen when switching cameras on a shared
         // HomeBase). startLivestream then rejects with "already running".
-        // That's the stream we want — treat it as success rather than
-        // retrying, which only churns the HomeBase's single P2P slot and
-        // escalates to a spurious wedge/recycle. Mirror the "already running"
-        // status branch: anchor the session (so the mid-session wedge watchdog
-        // still fires if no data ever arrives) but do NOT force actualState
-        // true — that's driven by real video data.
+        // That's usually the stream we want — do not retry, which only churns
+        // the HomeBase's single P2P slot. But the server can also hold a
+        // stream that is delivering nothing (e.g. after a stop the server
+        // still reports running). Treating that as success and resetting the
+        // cold-start counter hid the stale state until the 18s mid-session
+        // watchdog fired. Keep the attempt in the budget and arm the short
+        // retry window instead, so a genuinely stale server state is retried
+        // at 10s rather than 18s.
         if (msg.includes("device_livestream_already_running")) {
           this.logger.info(
-            "Livestream already running upstream (stale status check) — treating as success",
+            "Livestream already running upstream (stale status check) — verifying data on the retry window",
           );
           if (this.livestreamSessionStartedAt === 0) {
             this.livestreamSessionStartedAt = Date.now();
           }
-          this.consecutiveNoDataStarts = 0;
+          this.armColdStartEscalation(this.COLD_START_RETRY_WINDOW_MS);
           break;
         }
 
@@ -1460,6 +1451,31 @@ export class StreamServer extends EventEmitter {
         }
       }
     }
+  }
+
+  /**
+   * Arm the "no video data after startLivestream" escalation timer.
+   *
+   * One timer is shared by every start path (fresh start, retry, stale
+   * "already running"), so arming replaces any pending escalation. The
+   * window is explicit rather than read from the counter at fire time: the
+   * caller may have reset or advanced the counter while the timer was armed.
+   */
+  private armColdStartEscalation(delayMs: number): void {
+    if (this.startStopTimeout) clearTimeout(this.startStopTimeout);
+    this.startStopTimeout = setTimeout(() => {
+      this.startStopTimeout = undefined;
+      if (this.livestreamIntendedState && !this.livestreamActualState) {
+        this.logger.warn(
+          `⚠️ No video data ${delayMs / 1000}s after startLivestream (consecutive-no-data=${this.consecutiveNoDataStarts}/${this.MAX_NO_DATA_STARTS}) — ${
+            this.consecutiveNoDataStarts < this.MAX_NO_DATA_STARTS
+              ? "retrying"
+              : "escalating to wedge/recycle"
+          }`,
+        );
+        this.ensureLivestreamState();
+      }
+    }, delayMs);
   }
 
   /**
