@@ -198,6 +198,23 @@ describe("ApiManager", () => {
         expect(state.getState().driverConnected).toBe(true);
       });
 
+      test("does not re-subscribe after an explicit disconnect", async () => {
+        mockWebSocketClient.sendMessage.mockResolvedValue(listenResult);
+        const state = (apiManager as any).stateManager;
+        state.setWebSocketConnected(true);
+        await versionHandler()(versionMessage);
+        await apiManager.startListening();
+        expect(startListeningCalls()).toBe(1);
+
+        apiManager.disconnect();
+        state.setWebSocketConnected(false);
+        state.setWebSocketConnected(true);
+        await versionHandler()(versionMessage);
+
+        // The caller of the new session sends start_listening itself.
+        expect(startListeningCalls()).toBe(1);
+      });
+
       test("does not start listening on its own before the app asked to", async () => {
         mockWebSocketClient.sendMessage.mockResolvedValue(listenResult);
         (apiManager as any).stateManager.setWebSocketConnected(true);

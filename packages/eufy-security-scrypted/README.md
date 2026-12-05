@@ -60,7 +60,7 @@ P2P snapshots use the last cached keyframe, converted to JPEG. They do not wake 
 
 ### Direct RTSP streaming
 
-For cameras that support NAS/RTSP, enable it in the Eufy Security app. The plugin uses the reported RTSP URL by default. If the reported URL lacks credentials, set **Camera → Streaming → RTSP Stream URL**, for example `rtsp://user:password@192.168.x.x/live0`. Selecting the `p2p` stream still uses the existing P2P path. Motion events and intercom continue through the companion server.
+For cameras that support NAS/RTSP, enable it in the Eufy Security app. The plugin uses the reported RTSP URL by default. If the reported URL lacks credentials, set **Camera → Streaming → RTSP Stream URL**, for example `rtsp://user:password@192.168.x.x/live0`. Selecting the `p2p` stream still uses the existing P2P path, and if NAS activation fails the request falls back to P2P. Motion events and intercom continue through the companion server.
 
 When NAS activation is enabled, live viewers and snapshot captures share one activation. The plugin stops only sessions it started, after the last consumer leaves or the device is disposed. Activated live streams use a local MPEG-TS connection with FFmpeg copying the camera's video and optional audio streams without encoding. Closing that connection releases the consumer; unused stream descriptors expire after 30 seconds. Sources without NAS activation retain the direct RTSP descriptor.
 

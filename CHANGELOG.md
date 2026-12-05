@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Stale "already running" reply reset the cold-start budget** ([#49](https://github.com/caplaz/eufy-security-scrypted/issues/49)): When eufy-security-ws reports a stream as running but delivers no video (seen after a stop), the plugin treated the reply as success, cleared the no-data counter and armed no timer, so recovery waited for the 18 s mid-session watchdog. The attempt now stays in the budget and is re-checked on the 10 s retry window.
+- **Direct RTSP falls back to P2P when NAS activation fails** ([#56](https://github.com/caplaz/eufy-security-scrypted/pull/56)): If the camera rejects RTSP activation or the local endpoint cannot be set up, live view now uses the P2P stream instead of failing the request.
+- **RTSP credentials no longer leak into logs** ([#56](https://github.com/caplaz/eufy-security-scrypted/pull/56)): The detected-URL and setting-change log lines now strip the whole `user:password@` part, including passwords that contain `@`.
+- **No duplicate `start_listening` after an explicit disconnect** ([#56](https://github.com/caplaz/eufy-security-scrypted/pull/56)): The client re-subscribes on its own only after an automatic reconnect, not after the caller disconnected and connected again.
 
 ## [0.5.0] - 2026-12-01
 

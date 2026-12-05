@@ -313,6 +313,25 @@ describe("EufyDevice Direct RTSP Streaming", () => {
       expect(mockApi.startRtspLivestream).not.toHaveBeenCalled();
     });
 
+    it.each([undefined, "rtsp"])(
+      "falls back to P2P when NAS activation fails (id=%s)",
+      async (id) => {
+        mockApi.startRtspLivestream.mockRejectedValueOnce(
+          new Error("camera asleep"),
+        );
+        await expect(
+          device.getVideoStream(id ? { id } : undefined),
+        ).resolves.toBeDefined();
+        expect(mockCreateFFmpegMediaObject).toHaveBeenCalledTimes(1);
+        expect(
+          mockCreateFFmpegMediaObject.mock.calls[0][0].inputArguments,
+        ).toContain("tcp://127.0.0.1:8080");
+        await settle();
+        expect(spawn).not.toHaveBeenCalled();
+        expect(mockApi.stopRtspLivestream).not.toHaveBeenCalled();
+      },
+    );
+
     it("releases activation if creating the media descriptor fails", async () => {
       mockCreateFFmpegMediaObject.mockRejectedValueOnce(
         new Error("descriptor failed"),

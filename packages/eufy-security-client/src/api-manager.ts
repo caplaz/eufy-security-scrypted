@@ -352,6 +352,10 @@ export class ApiManager {
    * Gracefully closes the WebSocket connection and resets driver connection state.
    */
   disconnect(): void {
+    // An explicit disconnect ends the subscription. A later connect() is a
+    // fresh session whose caller sends start_listening itself; only an
+    // automatic reconnect should re-subscribe on the caller's behalf.
+    this.listening = false;
     this.client.disconnect();
   }
 
