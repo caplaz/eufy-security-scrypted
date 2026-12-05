@@ -37,18 +37,19 @@ Non-camera devices receive only supported interfaces. For example, entry sensors
 
 ## Services
 
-| Service               | Source and role                                                                                                                                                |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| AuthenticationManager | [client authentication-manager.ts](../eufy-security-client/src/authentication-manager.ts): provider CAPTCHA and verification-code flows                        |
-| DevicePropertyService | [device-property-service.ts](src/services/device/device-property-service.ts): standalone property helper; not instantiated by the current EufyDevice           |
-| DeviceSettingsService | [device-settings-service.ts](src/services/device/device-settings-service.ts): property metadata to settings, custom names/settings, and updates                |
-| DeviceStateService    | [device-state-service.ts](src/services/device/device-state-service.ts): property-to-Scrypted-state conversion and change notifications                         |
-| RefreshService        | [refresh-service.ts](src/services/device/refresh-service.ts): API refresh operations and callbacks                                                             |
-| StreamService         | [stream-service.ts](src/services/device/stream-service.ts): codec verification/bootstrap, selection, local media inputs, relay lifecycle, and consumer handoff |
-| SnapshotService       | [snapshot-service.ts](src/services/device/snapshot-service.ts): cached-keyframe JPEG conversion or a placeholder; does not wake cameras on demand              |
-| PtzControlService     | [services/control](src/services/control/ptz-control-service.ts): pan/tilt commands                                                                             |
-| LightControlService   | [services/control](src/services/control/light-control-service.ts): floodlight on/off and brightness                                                            |
-| VideoClipsService     | [services/video](src/services/video/video-clips-service.ts): station-database/P2P and cloud clip retrieval                                                     |
+| Service               | Source and role                                                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AuthenticationManager | [client authentication-manager.ts](../eufy-security-client/src/authentication-manager.ts): provider CAPTCHA and verification-code flows                            |
+| DevicePropertyService | [device-property-service.ts](src/services/device/device-property-service.ts): standalone property helper; not instantiated by the current EufyDevice               |
+| DeviceSettingsService | [device-settings-service.ts](src/services/device/device-settings-service.ts): property metadata to settings, custom names/settings, and updates                    |
+| DeviceStateService    | [device-state-service.ts](src/services/device/device-state-service.ts): property-to-Scrypted-state conversion and change notifications                             |
+| RefreshService        | [refresh-service.ts](src/services/device/refresh-service.ts): API refresh operations and callbacks                                                                 |
+| StreamService         | [stream-service.ts](src/services/device/stream-service.ts): codec verification/bootstrap, selection, local media inputs, relay lifecycle, and consumer handoff     |
+| SnapshotService       | [snapshot-service.ts](src/services/device/snapshot-service.ts): cached-keyframe JPEG conversion or a placeholder; does not wake cameras on demand                  |
+| DirectRtspService     | [direct-rtsp-service.ts](src/services/device/direct-rtsp-service.ts): NAS/RTSP activation shared by live views and snapshots, local MPEG-TS endpoint, JPEG capture |
+| PtzControlService     | [services/control](src/services/control/ptz-control-service.ts): pan/tilt commands                                                                                 |
+| LightControlService   | [services/control](src/services/control/light-control-service.ts): floodlight on/off and brightness                                                                |
+| VideoClipsService     | [services/video](src/services/video/video-clips-service.ts): station-database/P2P and cloud clip retrieval                                                         |
 
 The local [AuthenticationService](src/services/authentication/authentication-service.ts) also exists, but the provider uses the client AuthenticationManager above. [Interface handlers](src/services/interfaces/) and shared [device service types](src/services/device/types.ts) provide additional helpers and service contracts. Consult constructors and tests before using these internal classes directly; they are not a separate public SDK.
 
@@ -61,6 +62,12 @@ The stream package's [StreamServer](../eufy-stream-server/src/stream-server.ts) 
 - The muxed path uses JMuxer and includes usable ADTS AAC audio. Video-only fallback prevents an unusable audio track from blocking all output.
 - A start rejected as `device_livestream_already_running` is accepted after a stale status check. Actual video events and no-data monitoring still govern stream health.
 - Cold-start and stale-data watchdogs can signal an upstream wedge. Device-level recovery coordinates station recycling and uses suppression rules to avoid disrupting healthy siblings or repeatedly waking failing devices.
+
+### Direct RTSP
+
+When a camera reports NAS/RTSP enabled (`rtspStream` with an `rtspStreamUrl`), or the user sets the **RTSP Stream URL** setting, `EufyDevice` advertises an `rtsp` stream ahead of `p2p`/`p2p-h264` and uses it when no stream ID is requested. This path bypasses HomeBase slot coordination and compatibility routing.
+
+[DirectRtspService](src/services/device/direct-rtsp-service.ts) owns NAS activation. Live viewers and snapshot captures share one activation, and the service stops only sessions it started, after the last consumer leaves. Because Scrypted gives no release callback for an external RTSP URL, activated streams use a single-client local TCP endpoint where FFmpeg copies video and optional audio into MPEG-TS; closing the connection releases the consumer, and unused descriptors expire after 30 seconds. If activation or endpoint setup fails, `getVideoStream` falls back to the P2P stream. A custom URL without NAS activation is passed to Scrypted directly.
 
 ### Shared HomeBase slots
 
@@ -76,7 +83,7 @@ The [compatibility relay](../eufy-stream-server/src/h264-compatibility-relay.ts)
 
 ## Snapshots and background work
 
-`EufyDevice` persists last-seen keyframes and manages background thumbnail scheduling. `SnapshotService.takePicture()` converts the last cached keyframe to JPEG or returns a placeholder when no frame is cached. A cached tile can be stale even when a fresh live-view attempt fails.
+`EufyDevice` persists last-seen keyframes and manages background thumbnail scheduling. `SnapshotService.takePicture()` converts the last cached keyframe to JPEG or returns a placeholder when no frame is cached. For a camera with a direct RTSP URL and no keyframe from the last 10 seconds, `EufyDevice.takePicture()` first asks `DirectRtspService` for a real JPEG (bounded to 15 seconds or the requested timeout) and falls back to `SnapshotService` on failure. A cached tile can be stale even when a fresh live-view attempt fails.
 
 [thumbnail-refresh.ts](src/utils/thumbnail-refresh.ts) defines the idle refresh policy and choices; the default is two hours. Background work only runs when the camera is idle and the station slot is available, with backoff after failed attempts. The stream package's `captureSnapshot()` is a separate lower-level API that can start upstream video and wait for a fresh keyframe.
 

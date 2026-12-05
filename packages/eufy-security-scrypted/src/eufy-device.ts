@@ -102,6 +102,8 @@ import {
   THUMBNAIL_REFRESH_CHOICES,
   THUMBNAIL_REFRESH_DEFAULT_CHOICE,
 } from "./utils/thumbnail-refresh";
+import { VideoClipsService } from "./services/video";
+import { PtzControlService, LightControlService } from "./services/control";
 
 const THUMBNAIL_REFRESH_SETTING_KEY = "thumbnailRefreshInterval";
 const COMPATIBILITY_MODE_SETTING_KEY = "compatibilityMode";
@@ -112,6 +114,7 @@ const COMPATIBILITY_MODE_CHOICES: CompatibilityMode[] = [
   "Native",
 ];
 
+/** Remove `user:password@` from an RTSP URL so it can be logged or shown. */
 function stripRtspUserInfo(url: string): string {
   const trimmed = url.trim();
   if (!trimmed) return "";
@@ -124,8 +127,6 @@ function stripRtspUserInfo(url: string): string {
     return trimmed.replace(/^(rtsps?:\/\/)[^/@]+@/i, "$1");
   }
 }
-import { VideoClipsService } from "./services/video";
-import { PtzControlService, LightControlService } from "./services/control";
 
 // Helper to create a transport function for routing tslog to Scrypted console
 function createConsoleTransport(console: Console) {
@@ -285,7 +286,7 @@ export class EufyDevice
       (event: { rtspUrl: string }) => {
         if (event?.rtspUrl) {
           this.logger.info(
-            `📹 Received RTSP URL event: ${event.rtspUrl.replace(/:[^:@]+@/, ":***@")}`,
+            `📹 Received RTSP URL event: ${stripRtspUserInfo(event.rtspUrl)}`,
           );
           if (this.latestProperties) {
             this.latestProperties.rtspStreamUrl = event.rtspUrl;
@@ -603,7 +604,7 @@ export class EufyDevice
       if (val) {
         this.storage.setItem(key, val);
         this.logger.info(
-          `📹 Direct RTSP stream URL set to: ${val.replace(/:[^:@]+@/, ":***@")}`,
+          `📹 Direct RTSP stream URL set to: ${stripRtspUserInfo(val)}`,
         );
       } else {
         this.storage.removeItem(key);
@@ -794,20 +795,33 @@ export class EufyDevice
       // Scrypted cannot notify us when a consumer of an external RTSP URL
       // disconnects. Activated sessions use a local, connection-owned endpoint
       // that copies both codecs unchanged and releases NAS activation on close.
-      if (this.latestProperties?.rtspStream) {
-        const stream = await this.directRtspService.createVideoStream(rtspUrl);
-        ffmpegInput.url = stream.url;
-        ffmpegInput.inputArguments = stream.inputArguments;
-        streamOptions.container = "mpegts";
-        try {
-          return await sdk.mediaManager.createFFmpegMediaObject(ffmpegInput);
-        } catch (error) {
-          stream.close();
-          throw error;
-        }
+      if (!this.latestProperties?.rtspStream) {
+        return sdk.mediaManager.createFFmpegMediaObject(ffmpegInput);
       }
 
-      return sdk.mediaManager.createFFmpegMediaObject(ffmpegInput);
+      // If NAS activation or the local endpoint fails (camera asleep,
+      // activation rejected), serve the P2P stream instead of failing the
+      // request. A descriptor failure below is a Scrypted-side error and
+      // still propagates.
+      let stream: Awaited<ReturnType<DirectRtspService["createVideoStream"]>>;
+      try {
+        stream = await this.directRtspService.createVideoStream(rtspUrl);
+      } catch (error) {
+        this.logger.warn(
+          `[stream-request] Direct RTSP unavailable, falling back to P2P: ${error}`,
+        );
+        const quality = this.latestProperties?.videoStreamingQuality;
+        return this.streamService.getVideoStream(quality, options);
+      }
+      ffmpegInput.url = stream.url;
+      ffmpegInput.inputArguments = stream.inputArguments;
+      streamOptions.container = "mpegts";
+      try {
+        return await sdk.mediaManager.createFFmpegMediaObject(ffmpegInput);
+      } catch (error) {
+        stream.close();
+        throw error;
+      }
     }
 
     const quality = this.latestProperties?.videoStreamingQuality;

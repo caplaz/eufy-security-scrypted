@@ -53,6 +53,7 @@ Entry point: `packages/eufy-security-scrypted/src/main.ts` exports `EufySecurity
 - `DeviceStateService` — converts Eufy properties → Scrypted state
 - `RefreshService` — periodic API polling
 - `StreamService` — video stream lifecycle
+- `DirectRtspService` — NAS/RTSP activation and direct RTSP streams/snapshots
 - `SnapshotService` — JPEG snapshot capture
 - `PtzControlService` — pan/tilt/zoom commands
 - `LightControlService` — floodlight on/off/brightness

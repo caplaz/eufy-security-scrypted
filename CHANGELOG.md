@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Direct RTSP falls back to P2P when NAS activation fails**: If the camera rejects RTSP activation or the local endpoint cannot be set up, live view now uses the P2P stream instead of failing the request.
+- **RTSP credentials no longer leak into logs**: The detected-URL and setting-change log lines now strip the whole `user:password@` part, including passwords that contain `@`.
+- **No duplicate `start_listening` after an explicit disconnect**: The client re-subscribes on its own only after an automatic reconnect, not after the caller disconnected and connected again.
+
 ## [0.5.0] - 2026-12-01
 
 ### Fixed
