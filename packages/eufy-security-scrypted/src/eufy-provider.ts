@@ -1164,7 +1164,7 @@ Set EUFY_EMAIL and EUFY_PASSWORD in your shell or a local .env file, then run \`
 - **Maximum Compatibility Encoders**: Shared H.265-to-H.264 capacity, default 1. New encoders are temperature-gated at 85 °C and allowed again at 75 °C by default.
 - Camera settings include **H.264 Compatibility Mode** (Auto / Force / Native), **Background Thumbnail Refresh** (Off to 4 hours, default 2 hours), and **RTSP Stream URL** (optional override for direct RTSP).
 
-Native video can be H.264 or H.265. An explicit p2p request remains native even in Force mode; select p2p-h264 when a verified H.265 source requires compatibility conversion. Snapshots use the last cached frame or a placeholder and do not wake cameras on demand.
+Native video can be H.264 or H.265. An explicit p2p request remains native even in Force mode; select p2p-h264 when a verified H.265 source requires compatibility conversion. Without direct RTSP, snapshots use the last cached frame or a placeholder and do not wake cameras on demand.
 
 Cameras with NAS/RTSP enabled in the Eufy app, or with an RTSP Stream URL set, also offer a direct rtsp stream that serves live views locally instead of through the HomeBase P2P slot. It is preferred when no stream is requested; if NAS activation fails, the request falls back to P2P. On these cameras a snapshot with no recent cached frame captures a JPEG over RTSP, which can wake the camera.
 
