@@ -1289,6 +1289,53 @@ describe("StreamServer", () => {
       await s.stop();
     });
 
+    it("hands a timed-out viewer to one background start even when stop is slow", async () => {
+      const { mockWsClient, startLivestream } = makeWs();
+      const { stopLivestream } = mockWsClient.commands.device();
+      let acknowledge!: () => void;
+      stopLivestream.mockReturnValue(
+        new Promise<void>((resolve) => {
+          acknowledge = resolve;
+        }),
+      );
+      const acquireStreamSlot = jest.fn(() => ({
+        active: true,
+        whenReady: Promise.resolve(),
+        markDelivering: jest.fn(),
+        release: jest.fn(),
+      }));
+      const s = new StreamServer({
+        port: testPort,
+        host: "127.0.0.1",
+        wsClient: mockWsClient as any,
+        serialNumber: "TEST123",
+        acquireStreamSlot,
+      });
+      await s.start();
+      jest.useFakeTimers();
+      try {
+        const waiter = s.acquireMetadataWaiter(15000);
+        const timeout = expect(waiter.promise).rejects.toThrow(/timeout/i);
+        await jest.advanceTimersByTimeAsync(15000);
+        await timeout;
+        expect(startLivestream).toHaveBeenCalledTimes(1);
+
+        acknowledge();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(stopLivestream).toHaveBeenCalledTimes(1);
+        expect(acquireStreamSlot).toHaveBeenCalledTimes(2);
+        expect(acquireStreamSlot).toHaveBeenLastCalledWith(
+          "background",
+          expect.any(Function),
+        );
+        expect(startLivestream).toHaveBeenCalledTimes(2);
+      } finally {
+        acknowledge();
+        await s.stop();
+        jest.useRealTimers();
+      }
+    });
+
     it("stops and releases a live grant before a denied warm background retry", async () => {
       const order: string[] = [];
       let streaming = false;

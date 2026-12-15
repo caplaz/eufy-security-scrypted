@@ -2309,7 +2309,9 @@ export class StreamServer extends EventEmitter {
       held = false;
       this.metadataBootstrapConsumers--;
       if (!settled) controller.abort();
-      if (this.getTotalConsumers() === 0 && !this.warmLease) {
+      // activateWarmLease already owns the live-to-background handoff.
+      if (this.warmLease) return;
+      if (this.getTotalConsumers() === 0) {
         // A cancelled bootstrap must reclaim its live station lease rather
         // than leaving a P2P session held until the activity watchdog fires.
         this.livestreamIntendedState = false;
