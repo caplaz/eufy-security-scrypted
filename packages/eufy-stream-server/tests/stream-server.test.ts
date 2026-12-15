@@ -2307,6 +2307,13 @@ describe("StreamServer", () => {
   });
 
   describe("handleMuxedClient", () => {
+    let attached: Promise<void>;
+    beforeEach(() => {
+      attached = new Promise<void>((resolve) =>
+        server.onNextConsumerAttached(resolve),
+      );
+    });
+
     // JMuxer is only constructed after the first video event arrives (so
     // the muxer can be created with the correct codec). Helper to seed
     // that metadata and unblock the in-flight `waitForVideoMetadata`.
@@ -2322,9 +2329,8 @@ describe("StreamServer", () => {
       const videoCallback = videoCall[1];
       const startCode = Buffer.from([0x00, 0x00, 0x00, 0x01]);
       const nal = Buffer.from([0x67, 0x42, 0x00, 0x1e]);
-      // Keep the synthetic first frame after the connection handler has
-      // established its metadata session, matching real P2P ordering.
-      setTimeout(() => {
+      // The client can report "connect" before the server accepts the socket.
+      void attached.then(() => {
         (s as any).deliversAudio = true;
         videoCallback({
           serialNumber: "TEST_DEVICE_123",
@@ -2336,7 +2342,7 @@ describe("StreamServer", () => {
             videoHeight: 720,
           },
         });
-      }, 0);
+      });
     };
 
     it("adds muxer to map on connection", async () => {
@@ -2839,6 +2845,8 @@ describe("StreamServer", () => {
     });
 
     it("snapshot for a later IDR-only event does not embed the previous IDR", async () => {
+      await server.start();
+
       // Frame A arrives bundled with the parameter sets.
       fireVideo(Buffer.concat([START, SPS_NAL, START, PPS_NAL, START, IDR_A]));
       await wait(20);
