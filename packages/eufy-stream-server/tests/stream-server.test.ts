@@ -957,6 +957,120 @@ describe("StreamServer", () => {
       return { mockWsClient, startLivestream };
     };
 
+    describe("overlapping livestream requests", () => {
+      const nextTurn = () =>
+        new Promise<void>((resolve) => setImmediate(resolve));
+      let device: Record<string, jest.Mock>;
+      let socket: net.Socket | undefined;
+      let acquireStreamSlot: jest.Mock;
+      let acknowledge: () => void;
+      let pending: Promise<void>;
+
+      beforeEach(async () => {
+        ({ mockWsClient } = makeWs());
+        device = mockWsClient.commands.device();
+        pending = new Promise<void>((resolve) => (acknowledge = resolve));
+        acquireStreamSlot = jest.fn(() => ({
+          active: true,
+          release: jest.fn(),
+          markDelivering: jest.fn(),
+          whenReady: Promise.resolve(),
+        }));
+        server = new StreamServer({
+          port: 0,
+          host: "127.0.0.1",
+          wsClient: mockWsClient,
+          serialNumber: "TEST123",
+          acquireStreamSlot,
+        });
+        await server.start();
+      });
+
+      afterEach(() => {
+        acknowledge();
+        socket?.destroy();
+        socket = undefined;
+      });
+
+      const connect = async (port: number) => {
+        const attached = new Promise<void>((resolve) =>
+          server.onNextConsumerAttached(resolve),
+        );
+        socket = net.createConnection({ port, host: "127.0.0.1" });
+        await attached;
+        await nextTurn();
+      };
+
+      const sendMetadata = () => {
+        const emit = (type: string, event: object) =>
+          mockWsClient.addEventListener.mock.calls.find(
+            (call: any[]) => call[0] === type,
+          )[1]({ serialNumber: "TEST123", ...event });
+        emit("livestream audio data", {
+          buffer: {
+            data: Buffer.from([0xff, 0xf1, 0x50, 0x80, 0, 0x1f, 0xfc]),
+          },
+          metadata: { audioCodec: "AAC" },
+        });
+        emit("livestream video data", {
+          buffer: { data: createTestH264Data() },
+          metadata: {
+            videoCodec: "H264",
+            videoFPS: 15,
+            videoWidth: 1920,
+            videoHeight: 1080,
+          },
+        });
+      };
+
+      it("starts once for one muxed viewer when metadata arrives before the status reply", async () => {
+        sendMetadata();
+        device.isLivestreaming.mockReturnValue(
+          pending.then(() => ({ livestreaming: false })),
+        );
+        await connect(server.getMuxedPort()!);
+        acknowledge();
+        await nextTurn();
+        expect(device.startLivestream).toHaveBeenCalledTimes(1);
+      });
+
+      it("rechecks a busy slot when the pending muxer becomes active", async () => {
+        acquireStreamSlot.mockReturnValueOnce(null);
+        await connect(server.getMuxedPort()!);
+        expect(device.startLivestream).not.toHaveBeenCalled();
+        sendMetadata();
+        await nextTurn();
+        expect(device.startLivestream).toHaveBeenCalledTimes(1);
+      });
+
+      it("waits for the pending start before stopping on shutdown", async () => {
+        device.startLivestream.mockReturnValue(pending);
+        server.holdWarmLease();
+        await nextTurn();
+        expect(device.startLivestream).toHaveBeenCalledTimes(1);
+        device.isLivestreaming.mockResolvedValue({ livestreaming: true });
+        const stopping = server.stop();
+        await nextTurn();
+        expect(device.stopLivestream).not.toHaveBeenCalled();
+        acknowledge();
+        await stopping;
+        expect(device.stopLivestream).toHaveBeenCalledTimes(1);
+      });
+
+      it("reacquires a live slot when a viewer replaces a pending warm start", async () => {
+        device.startLivestream.mockReturnValueOnce(pending);
+        server.holdWarmLease();
+        await nextTurn();
+        await connect(server.getPort()!);
+        acknowledge();
+        await nextTurn();
+        expect(
+          acquireStreamSlot.mock.calls.map(([priority]) => priority),
+        ).toEqual(["background", "live"]);
+        expect(device.startLivestream).toHaveBeenCalledTimes(2);
+      });
+    });
+
     it("does NOT start the livestream when a background request is denied", async () => {
       const { mockWsClient, startLivestream } = makeWs();
       const acquireStreamSlot = jest.fn().mockReturnValue(null); // slot busy

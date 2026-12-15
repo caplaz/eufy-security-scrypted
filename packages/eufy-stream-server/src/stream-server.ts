@@ -207,6 +207,7 @@ export class StreamServer extends EventEmitter {
   // Stream state management
   private livestreamIntendedState = false;
   private livestreamActualState = false;
+  private livestreamUpdate?: { intended: boolean; done: Promise<void> };
   private startStopTimeout?: ReturnType<typeof setTimeout>;
   /**
    * Counts back-to-back `startLivestream` attempts that produced no video
@@ -1222,6 +1223,35 @@ export class StreamServer extends EventEmitter {
     if (!skipSlotTransition && this.streamSlotTransition) {
       await this.streamSlotTransition;
     }
+
+    const intended = this.livestreamIntendedState;
+    while (this.livestreamUpdate) {
+      const current = this.livestreamUpdate;
+      await current.done;
+      if (intended !== this.livestreamIntendedState) return;
+
+      // Pending and active muxers can share a start, but a warm-to-live
+      // handoff may have released the background slot while it was pending.
+      if (
+        current.intended === intended &&
+        (!intended ||
+          !this.options.acquireStreamSlot ||
+          this.hasDesiredStreamSlot())
+      ) {
+        return;
+      }
+    }
+
+    const done = this.applyLivestreamState(intended);
+    this.livestreamUpdate = { intended, done };
+    try {
+      await done;
+    } finally {
+      this.livestreamUpdate = undefined;
+    }
+  }
+
+  private async applyLivestreamState(intended: boolean): Promise<void> {
     // Clear any existing timeout
     if (this.startStopTimeout) {
       clearTimeout(this.startStopTimeout);
@@ -1249,6 +1279,8 @@ export class StreamServer extends EventEmitter {
             error.message || error,
           );
         }
+
+        if (intended !== this.livestreamIntendedState) return;
 
         // Maintain the station grant independently of bropat's status. A
         // real consumer can take over a background warm stream while bropat
@@ -1805,6 +1837,13 @@ export class StreamServer extends EventEmitter {
     }
   }
 
+  private hasDesiredStreamSlot(): boolean {
+    return (
+      !!this.streamLease?.active &&
+      this.streamLeasePriority === this.getDesiredStreamSlotPriority()
+    );
+  }
+
   private async updateLivestreamStateForMuxerClients(): Promise<void> {
     if (this.streamSlotTransition) {
       await this.streamSlotTransition;
@@ -1839,8 +1878,7 @@ export class StreamServer extends EventEmitter {
       totalConsumers > 0 &&
       this.livestreamIntendedState &&
       !this.slotRevoked &&
-      (!this.streamLease?.active ||
-        this.streamLeasePriority !== this.getDesiredStreamSlotPriority())
+      !this.hasDesiredStreamSlot()
     ) {
       await this.ensureLivestreamState();
     }
