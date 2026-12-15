@@ -2060,10 +2060,7 @@ describe("StreamServer", () => {
       const startCode = Buffer.from([0x00, 0x00, 0x00, 0x01]);
       // Minimal H.264 SPS NAL — content irrelevant for metadata capture.
       const nal = Buffer.from([0x67, 0x42, 0x00, 0x1e]);
-      // A real first frame cannot arrive before the server has handled the
-      // connection and issued its session start. Defer this synthetic frame
-      // one event turn so it verifies that newly-started session.
-      setTimeout(() => {
+      void attached.then(() => {
         (server as any).deliversAudio = true;
         videoCallback({
           serialNumber: "TEST_DEVICE_123",
@@ -2075,10 +2072,14 @@ describe("StreamServer", () => {
             videoHeight: 720,
           },
         });
-      }, 0);
+      });
     };
 
+    let attached: Promise<void>;
     beforeEach(async () => {
+      attached = new Promise<void>((resolve) =>
+        server.onNextConsumerAttached(resolve),
+      );
       await server.start();
       const videoCall = mockWsClient.addEventListener.mock.calls.find(
         (call: any[]) => call[0] === "livestream video data",
