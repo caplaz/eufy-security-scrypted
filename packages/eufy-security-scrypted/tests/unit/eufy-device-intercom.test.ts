@@ -192,6 +192,7 @@ describe("EufyDevice Intercom Flow", () => {
   });
 
   afterEach(() => {
+    device.dispose();
     jest.clearAllMocks();
   });
 

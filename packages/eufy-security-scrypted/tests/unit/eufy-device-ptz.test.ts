@@ -141,6 +141,7 @@ describe("EufyDevice PTZ Functionality", () => {
   });
 
   afterEach(() => {
+    device.dispose();
     jest.clearAllMocks();
   });
 
