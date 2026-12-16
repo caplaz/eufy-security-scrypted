@@ -357,6 +357,10 @@ describe("StreamService", () => {
 
       expect(sdk.mediaManager.createFFmpegMediaObject).toHaveBeenCalledWith(
         expect.objectContaining({
+          inputArguments: expect.arrayContaining([
+            "+genpts+nobuffer",
+            "2000000",
+          ]),
           mediaStreamOptions: expect.objectContaining({
             video: expect.objectContaining({ codec: "h265" }),
           }),
@@ -790,7 +794,7 @@ describe("StreamService", () => {
       expect(args).toContain("-an");
     });
 
-    it("should use fMP4 input when muxed port is available", async () => {
+    it("keeps the first H.264 keyframe during a short fMP4 probe", async () => {
       mockStreamServer.getMuxedPort.mockReturnValue(55555);
       await service.getVideoStream(VideoQuality.HIGH);
 
@@ -798,6 +802,9 @@ describe("StreamService", () => {
         .calls[0][0];
       const args = call.inputArguments;
 
+      // Discarding probe packets can lose the only keyframe until the next GOP.
+      expect(args[args.indexOf("-fflags") + 1]).toBe("+genpts");
+      expect(args[args.indexOf("-analyzeduration") + 1]).toBe("200000");
       expect(args).toContain("mp4");
       expect(args).toContain("tcp://127.0.0.1:55555");
       expect(args).not.toContain("-an");

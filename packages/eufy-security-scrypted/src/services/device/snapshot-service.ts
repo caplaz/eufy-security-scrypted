@@ -30,6 +30,10 @@ const PLACEHOLDER_JPEG = Buffer.from(
 );
 
 export class SnapshotService {
+  // StreamServer replaces the buffer on each keyframe. Reuse the conversion
+  // while that frame is cached, including concurrent HomeKit tile requests.
+  private readonly jpegByFrame = new WeakMap<Buffer, Promise<Buffer>>();
+
   constructor(
     private serialNumber: string,
     private streamServer: IStreamServer,
@@ -116,15 +120,22 @@ export class SnapshotService {
     keyframe: Buffer,
     videoCodec: string,
   ): Promise<MediaObject> {
-    const jpegBuffer = await FFmpegUtils.convertH264ToJPEG(
-      keyframe,
-      2,
-      videoCodec,
-    );
-
-    this.logger.info(
-      `✅ Snapshot converted to JPEG: ${jpegBuffer.length} bytes`,
-    );
+    let conversion = this.jpegByFrame.get(keyframe);
+    if (!conversion) {
+      conversion = FFmpegUtils.convertH264ToJPEG(keyframe, 2, videoCodec)
+        .then((jpeg) => {
+          this.logger.info(
+            `✅ Snapshot converted to JPEG: ${jpeg.length} bytes`,
+          );
+          return jpeg;
+        })
+        .catch((error) => {
+          this.jpegByFrame.delete(keyframe);
+          throw error;
+        });
+      this.jpegByFrame.set(keyframe, conversion);
+    }
+    const jpegBuffer = await conversion;
 
     return sdk.mediaManager.createMediaObject(jpegBuffer, "image/jpeg", {
       sourceId: this.serialNumber,

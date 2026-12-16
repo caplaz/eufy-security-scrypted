@@ -106,6 +106,35 @@ describe("SnapshotService", () => {
       expect(mockStreamServer.captureSnapshot).not.toHaveBeenCalled();
     });
 
+    it("shares one JPEG conversion until the camera supplies a new keyframe", async () => {
+      const current = {
+        data: cachedKeyframe,
+        codec: "H265" as const,
+        ageMs: 0,
+      };
+      mockStreamServer.getCachedKeyframe.mockReturnValue(current);
+
+      await Promise.all([service.takePicture(), service.takePicture()]);
+      await service.takePicture();
+      expect(FFmpegUtils.convertH264ToJPEG).toHaveBeenCalledTimes(1);
+
+      const next = Buffer.from([0x00, 0x00, 0x01, 0x40, 0x01, 0x55]);
+      mockStreamServer.getCachedKeyframe.mockReturnValue({
+        ...current,
+        data: next,
+      });
+      const nextJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe1]);
+      (FFmpegUtils.convertH264ToJPEG as jest.Mock).mockResolvedValueOnce(
+        nextJpeg,
+      );
+      await service.takePicture();
+      expect(sdk.mediaManager.createMediaObject).toHaveBeenLastCalledWith(
+        nextJpeg,
+        "image/jpeg",
+        { sourceId: serialNumber },
+      );
+    });
+
     it("requests the cache at any age (never treats a frame as too stale)", async () => {
       mockStreamServer.getCachedKeyframe = jest.fn().mockReturnValue({
         data: cachedKeyframe,
@@ -144,7 +173,7 @@ describe("SnapshotService", () => {
       );
     });
 
-    it("propagates conversion errors", async () => {
+    it("propagates conversion errors and allows retrying the same frame", async () => {
       mockStreamServer.getCachedKeyframe = jest.fn().mockReturnValue({
         data: cachedKeyframe,
         codec: "H265",
@@ -157,6 +186,8 @@ describe("SnapshotService", () => {
       expect(mockLogger.error).toHaveBeenCalledWith(
         `Failed to capture snapshot: ${error}`,
       );
+      await expect(service.takePicture()).resolves.toBeDefined();
+      expect(FFmpegUtils.convertH264ToJPEG).toHaveBeenCalledTimes(2);
     });
   });
 

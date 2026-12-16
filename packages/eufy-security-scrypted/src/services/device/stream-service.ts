@@ -428,9 +428,11 @@ export class StreamService {
           "-loglevel",
           "error",
           "-fflags",
-          "+genpts+nobuffer",
+          // Keep the first keyframe during probing. The fMP4 init segment
+          // already describes the H.264 stream and its audio track.
+          scryptedCodec === "h264" ? "+genpts" : "+genpts+nobuffer",
           "-analyzeduration",
-          "2000000",
+          scryptedCodec === "h264" ? "200000" : "2000000",
           "-probesize",
           "1000000",
           "-f",

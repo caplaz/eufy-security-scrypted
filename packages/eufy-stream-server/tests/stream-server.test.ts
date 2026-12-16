@@ -1403,6 +1403,53 @@ describe("StreamServer", () => {
       await s.stop();
     });
 
+    it("hands a timed-out viewer to one background start even when stop is slow", async () => {
+      const { mockWsClient, startLivestream } = makeWs();
+      const { stopLivestream } = mockWsClient.commands.device();
+      let acknowledge!: () => void;
+      stopLivestream.mockReturnValue(
+        new Promise<void>((resolve) => {
+          acknowledge = resolve;
+        }),
+      );
+      const acquireStreamSlot = jest.fn(() => ({
+        active: true,
+        whenReady: Promise.resolve(),
+        markDelivering: jest.fn(),
+        release: jest.fn(),
+      }));
+      const s = new StreamServer({
+        port: testPort,
+        host: "127.0.0.1",
+        wsClient: mockWsClient as any,
+        serialNumber: "TEST123",
+        acquireStreamSlot,
+      });
+      await s.start();
+      jest.useFakeTimers();
+      try {
+        const waiter = s.acquireMetadataWaiter(15000);
+        const timeout = expect(waiter.promise).rejects.toThrow(/timeout/i);
+        await jest.advanceTimersByTimeAsync(15000);
+        await timeout;
+        expect(startLivestream).toHaveBeenCalledTimes(1);
+
+        acknowledge();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(stopLivestream).toHaveBeenCalledTimes(1);
+        expect(acquireStreamSlot).toHaveBeenCalledTimes(2);
+        expect(acquireStreamSlot).toHaveBeenLastCalledWith(
+          "background",
+          expect.any(Function),
+        );
+        expect(startLivestream).toHaveBeenCalledTimes(2);
+      } finally {
+        acknowledge();
+        await s.stop();
+        jest.useRealTimers();
+      }
+    });
+
     it("stops and releases a live grant before a denied warm background retry", async () => {
       const order: string[] = [];
       let streaming = false;
@@ -2127,10 +2174,7 @@ describe("StreamServer", () => {
       const startCode = Buffer.from([0x00, 0x00, 0x00, 0x01]);
       // Minimal H.264 SPS NAL — content irrelevant for metadata capture.
       const nal = Buffer.from([0x67, 0x42, 0x00, 0x1e]);
-      // A real first frame cannot arrive before the server has handled the
-      // connection and issued its session start. Defer this synthetic frame
-      // one event turn so it verifies that newly-started session.
-      setTimeout(() => {
+      void attached.then(() => {
         (server as any).deliversAudio = true;
         videoCallback({
           serialNumber: "TEST_DEVICE_123",
@@ -2142,10 +2186,14 @@ describe("StreamServer", () => {
             videoHeight: 720,
           },
         });
-      }, 0);
+      });
     };
 
+    let attached: Promise<void>;
     beforeEach(async () => {
+      attached = new Promise<void>((resolve) =>
+        server.onNextConsumerAttached(resolve),
+      );
       await server.start();
       const videoCall = mockWsClient.addEventListener.mock.calls.find(
         (call: any[]) => call[0] === "livestream video data",
@@ -3029,8 +3077,71 @@ describe("StreamServer", () => {
       });
       const wedges: Array<{ reason: string; attempts?: number }> = [];
       s.on("upstreamWedged", (e: any) => wedges.push(e));
-      return { s, startLivestream, wedges };
+      return { s, startLivestream, wedges, deviceApi, wsClient };
     };
+
+    it("starts a fresh viewer after the previous viewer left during a retry", async () => {
+      const { s, startLivestream, wedges } = makeNoDataServer();
+      await s.start();
+      jest.useFakeTimers();
+      try {
+        const abandoned = s.acquireMetadataWaiter(30000);
+        await jest.advanceTimersByTimeAsync(18000);
+        expect(startLivestream).toHaveBeenCalledTimes(2);
+        abandoned.cancel();
+        await expect(abandoned.promise).rejects.toThrow("cancelled");
+        await jest.advanceTimersByTimeAsync(0);
+
+        const viewer = s.acquireMetadataWaiter(30000);
+        await jest.advanceTimersByTimeAsync(0);
+        const starts = startLivestream.mock.calls.length;
+        viewer.cancel();
+        await expect(viewer.promise).rejects.toThrow("cancelled");
+        expect(wedges).toHaveLength(0);
+        expect(starts).toBe(3);
+      } finally {
+        await s.stop();
+        jest.useRealTimers();
+      }
+    });
+
+    it("retries a cold start even when a frame arrived after the previous stop", async () => {
+      const { s, startLivestream, wedges, wsClient, deviceApi } =
+        makeNoDataServer();
+      await s.start();
+      const video = wsClient.addEventListener.mock.calls.find(
+        ([event]) => event === "livestream video data",
+      )![1];
+      const frame = {
+        serialNumber: "TEST123",
+        buffer: { data: createTestH264Data() },
+        metadata: { videoCodec: "H264", videoFPS: 15 },
+      };
+      jest.useFakeTimers();
+      try {
+        const first = s.acquireMetadataWaiter();
+        await jest.advanceTimersByTimeAsync(0);
+        video(frame);
+        await first.promise;
+        deviceApi.isLivestreaming.mockResolvedValueOnce({
+          livestreaming: true,
+        });
+        first.release();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(deviceApi.stopLivestream).toHaveBeenCalledTimes(1);
+
+        video(frame);
+        const viewer = s.acquireMetadataWaiter(30000);
+        await viewer.promise;
+        await jest.advanceTimersByTimeAsync(18000);
+        expect(wedges).toHaveLength(0);
+        expect(startLivestream).toHaveBeenCalledTimes(3);
+        viewer.release();
+      } finally {
+        await s.stop();
+        jest.useRealTimers();
+      }
+    });
 
     it("retries one no-data cold start before declaring the upstream wedged", async () => {
       jest.useFakeTimers();

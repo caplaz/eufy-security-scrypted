@@ -1775,11 +1775,10 @@ export class StreamServer extends EventEmitter {
     // video-only if no output appears shortly. Video-capable cameras with real
     // audio emit in well under this window, so they keep their audio.
     //
-    // Since the muxer is primed with the cached parameter sets (see
-    // primeMuxer), the video side is always ready, so silence here means the
-    // audio track genuinely never received a sample — which is what this
-    // fallback is for.
-    if (mode === "both") {
+    // Cached metadata can attach a muxer before the camera wakes up.
+    // Count only time with live video towards the missing-audio timeout.
+    const armAudioFallback = () => {
+      if (emittedFirstChunk || socket.destroyed) return;
       bothFallbackTimer = setTimeout(() => {
         bothFallbackTimer = undefined;
         if (emittedFirstChunk || socket.destroyed) return;
@@ -1795,6 +1794,10 @@ export class StreamServer extends EventEmitter {
         }
         buildMuxer("video");
       }, this.BOTH_TO_VIDEO_FALLBACK_MS);
+    };
+    if (mode === "both") {
+      if (this.livestreamActualState) armAudioFallback();
+      else this.once("livestreamActive", armAudioFallback);
     }
 
     // Re-evaluate consumer state now that the socket moved from pending →
@@ -1802,6 +1805,7 @@ export class StreamServer extends EventEmitter {
     this.updateLivestreamStateForMuxerClients();
 
     const cleanup = () => {
+      this.off("livestreamActive", armAudioFallback);
       if (bothFallbackTimer) {
         clearTimeout(bothFallbackTimer);
         bothFallbackTimer = undefined;
@@ -1870,6 +1874,11 @@ export class StreamServer extends EventEmitter {
       !this.livestreamIntendedState &&
       !this.slotRevoked
     ) {
+      // A cancelled viewer can leave a retry outstanding, and one last
+      // frame can arrive after stopLivestream acknowledges the stop.
+      this.consecutiveNoDataStarts = 0;
+      this.lastVideoDataAt = 0;
+      this.setLivestreamActual(false);
       this.livestreamIntendedState = true;
       this.lastClientActivity = Date.now();
       this.startActivityMonitoring();
@@ -2338,7 +2347,9 @@ export class StreamServer extends EventEmitter {
       held = false;
       this.metadataBootstrapConsumers--;
       if (!settled) controller.abort();
-      if (this.getTotalConsumers() === 0 && !this.warmLease) {
+      // activateWarmLease already owns the live-to-background handoff.
+      if (this.warmLease) return;
+      if (this.getTotalConsumers() === 0) {
         // A cancelled bootstrap must reclaim its live station lease rather
         // than leaving a P2P session held until the activity watchdog fires.
         this.livestreamIntendedState = false;

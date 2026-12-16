@@ -53,11 +53,18 @@ const ADTS_FRAME = Buffer.from(
 );
 
 describe("muxer priming with the real JMuxer", () => {
-  it("emits an fMP4 init segment carrying the audio track without a post-attach keyframe", async () => {
+  it.each([
+    { scenario: "a mid-GOP attach", cached: false },
+    { scenario: "a slow wake with cached metadata", cached: true },
+  ])("keeps the fMP4 audio track after $scenario", async ({ cached }) => {
     const mockWsClient: any = {
       addEventListener: jest.fn().mockReturnValue(() => {}),
       commands: {
         device: jest.fn().mockReturnValue({
+          isLivestreaming: jest
+            .fn()
+            .mockResolvedValueOnce({ livestreaming: false })
+            .mockResolvedValue({ livestreaming: true }),
           startLivestream: jest.fn().mockResolvedValue({}),
           stopLivestream: jest.fn().mockResolvedValue({}),
         }),
@@ -65,9 +72,15 @@ describe("muxer priming with the real JMuxer", () => {
     };
 
     const server = new StreamServer({
-      port: 9000 + Math.floor(Math.random() * 1000),
+      port: 0,
       host: "127.0.0.1",
       wsClient: mockWsClient,
+      acquireStreamSlot: () => ({
+        active: true,
+        whenReady: Promise.resolve(),
+        release: jest.fn(),
+        markDelivering: jest.fn(),
+      }),
       serialNumber: "TEST_DEVICE_123",
     });
 
@@ -76,18 +89,6 @@ describe("muxer priming with the real JMuxer", () => {
     let socket: net.Socket | undefined;
     try {
       const received: Buffer[] = [];
-      socket = net.createConnection({
-        port: server.getMuxedPort()!,
-        host: "127.0.0.1",
-      });
-      socket.on("data", (chunk) => received.push(chunk as Buffer));
-      await new Promise((resolve) => socket!.on("connect", resolve));
-
-      // The connect opens a fresh metadata session, so audio capability is
-      // re-declared afterwards to skip the 2.5s audio probe.
-      await wait(0);
-      (server as any).deliversAudio = true;
-
       const videoHandler = mockWsClient.addEventListener.mock.calls.find(
         (c: any[]) => c[0] === "livestream video data",
       )[1];
@@ -102,14 +103,43 @@ describe("muxer priming with the real JMuxer", () => {
         videoHeight: 1080,
       };
 
-      // Opening keyframe: caches SPS/PPS and unblocks the muxer build. It is
-      // not fanned out — the muxer for this socket does not exist yet.
-      videoHandler({
-        serialNumber: "TEST_DEVICE_123",
-        buffer: { data: Buffer.concat([SPS, PPS, IDR]) },
-        metadata,
+      const sendKeyframe = () =>
+        videoHandler({
+          serialNumber: "TEST_DEVICE_123",
+          buffer: { data: Buffer.concat([SPS, PPS, IDR]) },
+          metadata,
+        });
+      const sendAudio = () =>
+        audioHandler({
+          serialNumber: "TEST_DEVICE_123",
+          buffer: { data: ADTS_FRAME },
+          metadata: { audioCodec: "aac", sampleRate: 16000, channelCount: 1 },
+        });
+
+      if (cached) {
+        sendAudio();
+        sendKeyframe();
+      }
+      jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
+      const attached = new Promise<void>((resolve) =>
+        server.onNextConsumerAttached(resolve),
+      );
+      socket = net.createConnection({
+        port: server.getMuxedPort()!,
+        host: "127.0.0.1",
       });
-      await wait(150);
+      socket.on("data", (chunk) => received.push(chunk as Buffer));
+      await attached;
+      await jest.advanceTimersByTimeAsync(0);
+      if (cached) {
+        // The socket has metadata, but the camera is still waking up.
+        await jest.advanceTimersByTimeAsync(4500);
+      } else {
+        sendAudio();
+        sendKeyframe();
+        await jest.advanceTimersByTimeAsync(0);
+      }
+      jest.useRealTimers();
 
       // Everything after the attach is mid-GOP: no parameter sets, no keyframe.
       for (let i = 0; i < 4; i++) {
@@ -118,11 +148,7 @@ describe("muxer priming with the real JMuxer", () => {
           buffer: { data: pFrame(i) },
         });
       }
-      audioHandler({
-        serialNumber: "TEST_DEVICE_123",
-        buffer: { data: ADTS_FRAME },
-        metadata: { audioCodec: "aac", sampleRate: 16000, channelCount: 1 },
-      });
+      sendAudio();
 
       // Poll instead of a fixed sleep so the assertion is about the behaviour,
       // not about how fast the machine is.
@@ -139,6 +165,7 @@ describe("muxer priming with the real JMuxer", () => {
       // The audio track survived into the muxed output (mp4a sample entry).
       expect(output.includes("mp4a")).toBe(true);
     } finally {
+      jest.useRealTimers();
       socket?.destroy();
       await server.stop();
     }
