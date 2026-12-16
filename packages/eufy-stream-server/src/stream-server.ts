@@ -448,6 +448,11 @@ export class StreamServer extends EventEmitter {
     timestamp: number;
   } | null = null;
 
+  // The metadata waiter can resume after the IDR and its first dependent
+  // frames have already arrived. Only the first muxer can consume this prefix.
+  private openingVideo?: { started: number; frames: Buffer[]; bytes: number };
+  private static readonly OPENING_VIDEO_MS = 1000;
+
   constructor(options: StreamServerOptions) {
     super();
 
@@ -1204,6 +1209,7 @@ export class StreamServer extends EventEmitter {
   private setLivestreamActual(active: boolean): void {
     if (this.livestreamActualState === active) return;
     this.livestreamActualState = active;
+    if (!active) this.openingVideo = undefined;
     if (active) {
       // We're delivering video now — protect our HomeBase slot from being
       // preempted by another camera's (e.g. grid-preview) live request.
@@ -1732,7 +1738,7 @@ export class StreamServer extends EventEmitter {
     // Build (or rebuild) the JMuxer for this socket in the given mode and wire
     // its output to the socket. Replacing the entry in `muxerStreams` is how the
     // `both`→`video` fallback swaps modes without dropping the client.
-    const buildMuxer = (useMode: "both" | "video"): void => {
+    const buildMuxer = (useMode: "both" | "video"): JMuxer => {
       const muxer = new JMuxer({
         mode: useMode,
         videoCodec,
@@ -1760,9 +1766,36 @@ export class StreamServer extends EventEmitter {
         this.logger.warn(`JMuxer duplex error: ${err.message}`);
       });
       this.muxerStreams.set(socket, { muxer, duplex });
+      return muxer;
     };
 
-    buildMuxer(mode);
+    const muxer = buildMuxer(mode);
+    const opening = this.openingVideo;
+    this.openingVideo = undefined;
+    if (
+      opening &&
+      videoCodec === "H264" &&
+      this.livestreamActualState &&
+      Date.now() - opening.started <= StreamServer.OPENING_VIDEO_MS
+    ) {
+      try {
+        // The audio clock starts at attach. Fit the decoder's dependencies
+        // into one frame interval so live video does not lag by the whole
+        // prefix. The trailing start code flushes JMuxer's last pending NAL.
+        muxer.feed({
+          video: Buffer.concat([
+            ...opening.frames,
+            StreamServer.ANNEX_B_START_CODE,
+          ]),
+          duration: Math.max(
+            opening.frames.length,
+            Math.floor(1000 / videoFps),
+          ),
+        });
+      } catch (error) {
+        this.logger.warn(`Muxer video feed error: ${error}`);
+      }
+    }
     this.logger.info(
       `Muxed client attached (codec=${videoCodec}, total active muxers: ${this.muxerStreams.size})`,
     );
@@ -2046,6 +2079,7 @@ export class StreamServer extends EventEmitter {
         : this.h264Parser.extractNALUnits(data);
 
       if (nalUnits.length === 0) {
+        this.openingVideo = undefined;
         this.logger.warn(
           `Invalid ${isHevc ? "H.265" : "H.264"} data structure`,
         );
@@ -2173,6 +2207,37 @@ export class StreamServer extends EventEmitter {
         }
       }
 
+      if (
+        !this.muxerStreams.size &&
+        (this.pendingMuxerSockets.size || this.metadataBootstrapConsumers) &&
+        this.cachedSPS &&
+        this.cachedPPS &&
+        this.livestreamActualState &&
+        this.isMetadataVerifiedForCurrentSession() &&
+        this.videoMetadata?.videoCodec.toUpperCase() === "H264"
+      ) {
+        if (hasSnapshotKeyframe) {
+          this.openingVideo = { started: Date.now(), frames: [], bytes: 0 };
+        }
+        const opening = this.openingVideo;
+        if (opening) {
+          const frame = hasSnapshotKeyframe ? this.lastKeyframe!.data : data;
+          // Never trim the front of a GOP. Later frames depend on the missing pictures.
+          if (
+            Date.now() - opening.started > StreamServer.OPENING_VIDEO_MS ||
+            opening.frames.length >= 30 ||
+            opening.bytes + frame.length > 1024 * 1024
+          ) {
+            this.openingVideo = undefined;
+          } else {
+            opening.frames.push(frame);
+            opening.bytes += frame.length;
+          }
+        }
+      } else {
+        this.openingVideo = undefined;
+      }
+
       // If server is not active, we've already handled snapshot resolution above
       // Return success only if snapshots were handled, otherwise return false
       if (!this.isActive) {
@@ -2260,6 +2325,7 @@ export class StreamServer extends EventEmitter {
   /** Start a new P2P session whose metadata must be freshly confirmed. */
   private beginMetadataSession(): void {
     this.metadataGeneration++;
+    this.openingVideo = undefined;
     // Audio is session-scoped just like codec metadata. A camera may deliver
     // AAC in one P2P session and no audio in the next, so carrying this flag
     // forward would advertise and configure a non-existent track.
