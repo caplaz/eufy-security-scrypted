@@ -2736,12 +2736,21 @@ describe("StreamServer", () => {
     // audio capability is re-declared afterwards to skip the 2.5s audio probe.
     const attachMuxer = async () => {
       await server.start();
+      const started = new Promise<void>((resolve) => {
+        mockWsClient.commands
+          .device("TEST_DEVICE_123")
+          .startLivestream.mockImplementationOnce(async () => {
+            resolve();
+            return {};
+          });
+      });
       const socket = net.createConnection({
         port: server.getMuxedPort()!,
         host: "127.0.0.1",
       });
-      await new Promise((resolve) => socket.on("connect", resolve));
-      await wait(0);
+      // A client-side connect can precede the server accepting the socket
+      // and resetting the session's audio state.
+      await started;
       (server as any).deliversAudio = true;
       return socket;
     };
