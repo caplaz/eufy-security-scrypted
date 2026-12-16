@@ -137,10 +137,18 @@ describe("muxer priming with the real JMuxer", () => {
       } else {
         sendAudio();
         sendKeyframe();
+        // These dependent slices arrive before the metadata waiter resumes.
+        for (const seed of [20, 21]) {
+          videoHandler({
+            serialNumber: "TEST_DEVICE_123",
+            buffer: { data: pFrame(seed) },
+          });
+        }
         await jest.advanceTimersByTimeAsync(0);
       }
       jest.useRealTimers();
 
+      sendAudio();
       // Everything after the attach is mid-GOP: no parameter sets, no keyframe.
       for (let i = 0; i < 4; i++) {
         videoHandler({
@@ -152,7 +160,11 @@ describe("muxer priming with the real JMuxer", () => {
 
       // Poll instead of a fixed sleep so the assertion is about the behaviour,
       // not about how fast the machine is.
-      for (let i = 0; i < 40 && Buffer.concat(received).length === 0; i++) {
+      for (
+        let i = 0;
+        i < 40 && !Buffer.concat(received).includes(pFrame(1).subarray(4));
+        i++
+      ) {
         await wait(50);
       }
 
@@ -164,6 +176,26 @@ describe("muxer priming with the real JMuxer", () => {
       expect(output.includes("moov")).toBe(true);
       // The audio track survived into the muxed output (mp4a sample entry).
       expect(output.includes("mp4a")).toBe(true);
+
+      // MP4 samples replace the Annex B start codes with length prefixes.
+      const idr = output.indexOf(IDR.subarray(4));
+      if (cached) {
+        expect(idr).toBe(-1);
+      } else {
+        expect(idr).toBeGreaterThan(-1);
+        const first = output.indexOf(pFrame(20).subarray(4));
+        const second = output.indexOf(pFrame(21).subarray(4));
+        expect(first).toBeGreaterThan(idr);
+        expect(second).toBeGreaterThan(first);
+        const live = output.indexOf(pFrame(0).subarray(4));
+        expect(live).toBeGreaterThan(second);
+
+        // The first live picture must be within one frame of the audio
+        // origin. JMuxer writes version 0 tfdt in milliseconds.
+        const tfdt = output.lastIndexOf("tfdt", live);
+        expect(tfdt).toBeGreaterThan(0);
+        expect(output.readUInt32BE(tfdt + 8)).toBeLessThanOrEqual(67);
+      }
     } finally {
       jest.useRealTimers();
       socket?.destroy();

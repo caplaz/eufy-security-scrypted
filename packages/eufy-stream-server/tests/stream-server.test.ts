@@ -2763,12 +2763,16 @@ describe("StreamServer", () => {
     it("primes a new H.264 muxer with the cached SPS/PPS (never the stale IDR)", async () => {
       const socket = await attachMuxer();
 
-      // Eufy bundles the parameter sets with the keyframe. This frame is what
-      // populates the cache — and it is NOT fanned out to the muxer, which is
-      // only constructed once this event has been processed.
-      fireVideo(
-        Buffer.concat([START, SPS_NAL, START, PPS_NAL, START, IDR_NAL]),
-      );
+      // Make the IDR older than the opening sequence window. Only its
+      // parameter sets should survive a delayed muxer attach.
+      const clock = jest.spyOn(Date, "now").mockReturnValue(Date.now() - 2000);
+      try {
+        fireVideo(
+          Buffer.concat([START, SPS_NAL, START, PPS_NAL, START, IDR_NAL]),
+        );
+      } finally {
+        clock.mockRestore();
+      }
       await wait(50);
 
       const muxer = lastMuxer();
