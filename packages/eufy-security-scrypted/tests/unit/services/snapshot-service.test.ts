@@ -81,6 +81,34 @@ describe("SnapshotService", () => {
       0x00, 0x00, 0x00, 0x01, 0x40, 0x01, 0x99,
     ]); // pretend H.265 keyframe
 
+    it("prepares a restored frame before the first request and shares its conversion", async () => {
+      mockStreamServer.getCachedKeyframe.mockReturnValue({
+        data: cachedKeyframe,
+        codec: "H265",
+        ageMs: 120000,
+      });
+      const restored = new SnapshotService(
+        serialNumber,
+        mockStreamServer,
+        mockLogger,
+      );
+      expect(FFmpegUtils.convertH264ToJPEG).toHaveBeenCalledWith(
+        cachedKeyframe,
+        2,
+        "H265",
+      );
+      expect(sdk.mediaManager.createMediaObject).not.toHaveBeenCalled();
+
+      await restored.takePicture();
+      expect(FFmpegUtils.convertH264ToJPEG).toHaveBeenCalledTimes(1);
+      expect(sdk.mediaManager.createMediaObject).toHaveBeenCalledWith(
+        mockJpegData,
+        "image/jpeg",
+        { sourceId: serialNumber },
+      );
+      expect(mockStreamServer.captureSnapshot).not.toHaveBeenCalled();
+    });
+
     it("serves the cached frame and converts it to JPEG", async () => {
       mockStreamServer.getCachedKeyframe = jest.fn().mockReturnValue({
         data: cachedKeyframe,

@@ -1243,6 +1243,7 @@ export class EufyDevice
       // The camera just stopped — save its last frame so the tile survives a
       // reload. (Populated by any stream: live view, motion recording, etc.)
       this.persistThumbnailKeyframe();
+      this.snapshotService.prepareThumbnail();
     });
 
     this.startThumbnailRefresh();

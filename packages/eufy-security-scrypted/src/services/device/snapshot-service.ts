@@ -38,7 +38,20 @@ export class SnapshotService {
     private serialNumber: string,
     private streamServer: IStreamServer,
     private logger: Logger<ILogObj>,
-  ) {}
+  ) {
+    this.prepareThumbnail();
+  }
+
+  /** Prepare a restored or final keyframe without opening a stream. */
+  prepareThumbnail(): void {
+    const cached = this.streamServer.getCachedKeyframe(
+      Number.POSITIVE_INFINITY,
+    );
+    if (!cached) return;
+    void this.convertFrame(cached.data, cached.codec).catch((error) =>
+      this.logger.debug(`Thumbnail preparation failed: ${error}`),
+    );
+  }
 
   /**
    * Get picture options supported by this device
@@ -85,7 +98,10 @@ export class SnapshotService {
           `📸 Serving snapshot from cached keyframe: ${cached.data.length} bytes, ` +
             `${Math.round(cached.ageMs / 1000)}s old, ${cached.codec} — no camera wake`,
         );
-        return await this.toJpegMediaObject(cached.data, cached.codec);
+        const jpeg = await this.convertFrame(cached.data, cached.codec);
+        return await sdk.mediaManager.createMediaObject(jpeg, "image/jpeg", {
+          sourceId: this.serialNumber,
+        });
       }
 
       // No frame cached yet (camera hasn't streamed this session — e.g. right
@@ -111,15 +127,12 @@ export class SnapshotService {
   }
 
   /**
-   * Convert a raw H.264/H.265 keyframe to a JPEG MediaObject.
+   * Convert a raw H.264/H.265 keyframe to a JPEG, sharing pending work with live requests.
    *
    * @param keyframe - Self-contained keyframe bitstream (parameter sets included)
    * @param videoCodec - Codec of the keyframe ("H264" or "H265")
    */
-  private async toJpegMediaObject(
-    keyframe: Buffer,
-    videoCodec: string,
-  ): Promise<MediaObject> {
+  private convertFrame(keyframe: Buffer, videoCodec: string): Promise<Buffer> {
     let conversion = this.jpegByFrame.get(keyframe);
     if (!conversion) {
       conversion = FFmpegUtils.convertH264ToJPEG(keyframe, 2, videoCodec)
@@ -135,11 +148,7 @@ export class SnapshotService {
         });
       this.jpegByFrame.set(keyframe, conversion);
     }
-    const jpegBuffer = await conversion;
-
-    return sdk.mediaManager.createMediaObject(jpegBuffer, "image/jpeg", {
-      sourceId: this.serialNumber,
-    });
+    return conversion;
   }
 
   /**
