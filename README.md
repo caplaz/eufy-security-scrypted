@@ -13,9 +13,9 @@ Integrate supported Eufy cameras, doorbells, stations, and sensors with Scrypted
 
 When Scrypted runs in Docker, `localhost` refers to its container. Use the companion container's service name on a shared network or a reachable host address.
 
-## 0.5.1 changes
+## 0.5.2 changes
 
-This patch release makes live view and thumbnails faster and more reliable, mainly for battery cameras. One viewer no longer starts the camera twice, slow wakes keep their retry and audio, and the first H.264 viewer receives the opening picture instead of waiting for the next keyframe. Thumbnails are prepared when a stream stops or the plugin reloads. Direct RTSP falls back to P2P when NAS activation fails, and RTSP credentials are removed from logs. See the [changelog and contributor credits](CHANGELOG.md#051---2026-12-24).
+This patch release fixes three reliability issues. A failed FFmpeg run during thumbnail conversion no longer raises an uncaught exception, a viewer that disconnects while its stream is being checked no longer keeps the camera awake, and a viewer connecting during shutdown can no longer restart the stream. See the [changelog and contributor credits](CHANGELOG.md#052---2026-12-24).
 
 ## Packages
 
@@ -100,8 +100,8 @@ There is no root `type-check` or `test:watch` script. Client, plugin, and CLI ex
 5. When publishing is intended, tag the merged commit with the matching version and push that tag. For this version:
 
    ```bash
-   git tag -a v0.5.1 -m "Release v0.5.1"
-   git push origin v0.5.1
+   git tag -a v0.5.2 -m "Release v0.5.2"
+   git push origin v0.5.2
    ```
 
 Pushing a `v*` tag runs the [release workflow](.github/workflows/release.yml): install, build, test, publish the three public packages with the `latest` npm tag, and create a GitHub release using the matching changelog section. It requires a configured `NPM_TOKEN`. The private CLI is not published. Preparing or merging a version bump alone does not publish it.
@@ -110,6 +110,6 @@ Pushing a `v*` tag runs the [release workflow](.github/workflows/release.yml): i
 
 Submit changes through a PR with a description and relevant verification. For device problems, include the model, firmware, plugin/Scrypted/server versions, reproduction steps, and matching plugin and companion-server debug logs. Redact credentials and identify serial numbers consistently.
 
-Thanks to [@bropat](https://github.com/bropat) for [eufy-security-ws](https://github.com/bropat/eufy-security-ws), [Scrypted](https://www.scrypted.app/), and the contributors credited in the [changelog](CHANGELOG.md). Version 0.5.1 includes contributions from [@dannysteenman](https://github.com/dannysteenman).
+Thanks to [@bropat](https://github.com/bropat) for [eufy-security-ws](https://github.com/bropat/eufy-security-ws), [Scrypted](https://www.scrypted.app/), and the contributors credited in the [changelog](CHANGELOG.md). Version 0.5.2 contains internal maintenance fixes; earlier releases include contributions credited in the [changelog](CHANGELOG.md).
 
 [MIT License](LICENSE).
