@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Thumbnail conversion could raise an uncaught exception**: If FFmpeg exited before reading the whole keyframe, the broken pipe was not handled. Since 0.5.1 this conversion also runs on every plugin load and stream stop. It now fails like any other conversion error and can be retried.
+
 ## [0.5.1] - 2026-12-24
 
 ### Fixed

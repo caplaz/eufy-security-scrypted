@@ -132,6 +132,12 @@ export class FFmpegUtils {
         }
       });
 
+      // FFmpeg can exit before it reads everything. Without a listener the
+      // EPIPE is an uncaught exception; "close" already reports the outcome.
+      ffmpeg.stdin.on("error", (error) => {
+        this.logger.debug(`FFmpeg stdin closed early: ${error.message}`);
+      });
+
       // Write video data to FFmpeg stdin
       ffmpeg.stdin.write(videoData);
       ffmpeg.stdin.end();
