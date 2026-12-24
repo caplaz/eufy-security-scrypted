@@ -59,7 +59,7 @@ The stream package's [StreamServer](../eufy-stream-server/src/stream-server.ts) 
 
 - A first consumer can start the camera. Short no-consumer gaps are tolerated so Rebroadcast reconnections do not repeatedly cold-start a battery camera.
 - Raw clients receive cached parameter sets. New muxers are also primed with cached H.264 SPS/PPS or H.265 VPS/SPS/PPS; cameras reporting zero FPS use the intended 15fps fallback.
-- The muxed path uses JMuxer and includes usable ADTS AAC audio. Video-only fallback prevents an unusable audio track from blocking all output.
+- The muxed path uses JMuxer and includes usable ADTS AAC audio. AAC-ELD is first converted to AAC-LC by a per-session FFmpeg process (`EldAudioTranscoder`). Video-only fallback prevents an unusable audio track from blocking all output.
 - A start rejected as `device_livestream_already_running` is accepted after a stale status check. Actual video events and no-data monitoring still govern stream health.
 - Cold-start and stale-data watchdogs can signal an upstream wedge. Device-level recovery coordinates station recycling and uses suppression rules to avoid disrupting healthy siblings or repeatedly waking failing devices.
 

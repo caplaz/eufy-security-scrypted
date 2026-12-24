@@ -76,8 +76,8 @@ jobs:
       - name: Install root dependencies
         run: npm ci
 
-      - name: Run H.264 compatibility relay FFmpeg integration test
-        run: cd packages/eufy-stream-server && npm test -- tests/h264-compatibility-relay.integration.test.ts --runInBand
+      - name: Run FFmpeg integration tests
+        run: cd packages/eufy-stream-server && npm test -- tests/h264-compatibility-relay.integration.test.ts tests/eld-audio.integration.test.ts --runInBand
 
   quality:
     runs-on: ubuntu-latest

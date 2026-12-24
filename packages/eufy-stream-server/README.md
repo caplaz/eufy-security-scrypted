@@ -7,7 +7,7 @@ Serve Eufy camera video from an `EufyWebSocketClient` on two TCP endpoints:
 | Raw      | Annex-B H.264 or H.265/HEVC video, without audio                         | Configured `host` and `port`; read the bound port with `getPort()` |
 | Muxed    | Fragmented MP4 containing H.264/H.265 video and AAC audio when available | Random port on `127.0.0.1`; read it with `getMuxedPort()`          |
 
-The muxed endpoint uses one in-process JMuxer per connection. It remuxes video and ADTS AAC from WebSocket events without an FFmpeg subprocess or re-encoding. Consumers still need decoder support for the camera's codec.
+The muxed endpoint uses one in-process JMuxer per connection. It remuxes video and ADTS AAC from WebSocket events without an FFmpeg subprocess or re-encoding. The exception is AAC-ELD audio, described below. Consumers still need decoder support for the camera's codec.
 
 ## Quick start
 
@@ -80,7 +80,8 @@ A connection starts the camera stream when needed. Calling `start()` alone opens
 - Disconnecting the last viewer does **not** immediately stop the camera. The activity monitor checks every 5 seconds and stops an unused stream after more than 12 seconds without consumer activity. A snapshot that started its own stream uses an 8-second post-snapshot linger when no consumers remain.
 - Raw clients receive cached parameter sets on connect. In 0.4.1, new muxers are also primed with cached SPS/PPS for H.264 or VPS/SPS/PPS for H.265. This lets them initialize without waiting for the next repeated parameter sets; a decoder can still need the next keyframe to display a picture.
 - A camera reporting `videoFPS: 0` now uses the intended 15fps muxer fallback instead of JMuxer's 30fps default. A nonzero advertised rate is retained.
-- Audio capability is detected from ADTS AAC samples for each session. The muxer briefly probes for audio; cameras without usable audio use video-only output. A `both` muxer that emits nothing for 4 seconds of live video is rebuilt video-only. The first H.264 muxer of a session receives the opening keyframe and its dependent frames, kept through the audio probe up to 3.5 seconds, 120 frames, or 4 MiB. The raw endpoint always excludes audio.
+- Cameras that report `AAC_ELD` send raw frames that ADTS cannot carry. When the `ffmpegPath` option is set, one FFmpeg process per active session converts them to AAC-LC; video is not touched. The camera does not send its audio configuration, so the converter assumes mono, 16 kHz, 480-sample frames. Without `ffmpegPath`, or if conversion fails, output is video-only.
+- Audio capability is detected from ADTS AAC samples, including converted ones, for each session. The muxer briefly probes for audio; cameras without usable audio use video-only output. A `both` muxer that emits nothing for 4 seconds of live video is rebuilt video-only. The first H.264 muxer of a session receives the opening keyframe and its dependent frames, kept through the audio probe up to 3.5 seconds, 120 frames, or 4 MiB. The raw endpoint always excludes audio.
 - Optional station-slot coordination prevents overlapping P2P streams on one HomeBase. A revoked stream stops before its lease is released. Existing preempted consumers remain suppressed until they drain. The 0.4.1 fix clears suppression for an already idle stream and serializes new consumers behind its teardown, allowing later viewers to obtain a fresh grant.
 - An upstream `device_livestream_already_running` start error is treated as success, while the no-data watchdog still checks that video arrives. `upstreamWedged` lets the integrating application arrange station recovery; the server does not itself restart the Docker service.
 
