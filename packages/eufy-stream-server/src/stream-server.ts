@@ -207,6 +207,8 @@ export class StreamServer extends EventEmitter {
   // Stream state management
   private livestreamIntendedState = false;
   private livestreamActualState = false;
+  /** Set from `stop()` until the next `start()`; blocks new upstream starts. */
+  private stopping = false;
   private livestreamUpdate?: { intended: boolean; done: Promise<void> };
   private startStopTimeout?: ReturnType<typeof setTimeout>;
   /**
@@ -1529,6 +1531,7 @@ export class StreamServer extends EventEmitter {
     if (this.isActive) {
       throw new Error("Server is already running");
     }
+    this.stopping = false;
 
     // stop() removes the protocol listeners so a disposed server does not
     // retain the WebSocket client. Reinstall them for an intentional restart.
@@ -1692,6 +1695,13 @@ export class StreamServer extends EventEmitter {
           return;
         }
         await new Promise((r) => setTimeout(r, 150));
+      }
+      // The viewer can leave during the last wait. Its close event has already
+      // fired, so a muxer built now would never be removed and would keep the
+      // camera streaming.
+      if (socket.destroyed || !this.pendingMuxerSockets.has(socket)) {
+        this.pendingMuxerSockets.delete(socket);
+        return;
       }
       if (this.deliversAudio === undefined) this.deliversAudio = false;
     }
@@ -1892,6 +1902,9 @@ export class StreamServer extends EventEmitter {
       await this.streamSlotTransition;
       return;
     }
+    // A viewer that finishes attaching during shutdown must not restart the
+    // camera behind stop().
+    if (this.stopping) return;
     const totalConsumers = this.getTotalConsumers();
 
     // A consumer is attaching (or detaching). If we were lingering after a
@@ -1963,6 +1976,8 @@ export class StreamServer extends EventEmitter {
     if (!this.isActive) {
       return;
     }
+
+    this.stopping = true;
 
     // Clear any pending timeouts
     if (this.startStopTimeout) {

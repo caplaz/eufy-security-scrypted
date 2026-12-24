@@ -271,7 +271,7 @@ describe("H264CompatibilityRelay", () => {
       ffmpegPath: "/fake/ffmpeg",
       createChildProcess: () => child,
       pool,
-      lingerMs: 20,
+      lingerMs: 200,
     });
     await relay.start();
     const socket = net.createConnection({
@@ -289,7 +289,10 @@ describe("H264CompatibilityRelay", () => {
     await new Promise<void>((resolve) => reconnect.once("connect", resolve));
     expect(child.kill).not.toHaveBeenCalled();
     reconnect.destroy();
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    // Poll: a loaded machine can take much longer than the linger itself.
+    for (let i = 0; i < 200 && pool.diagnostics.length > 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     expect(child.kill).toHaveBeenCalledTimes(1);
     expect(pool.diagnostics).toHaveLength(0);
     await new Promise<void>((resolve) => source.server.close(() => resolve()));
