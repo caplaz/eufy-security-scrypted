@@ -451,7 +451,13 @@ export class StreamServer extends EventEmitter {
   // The metadata waiter can resume after the IDR and its first dependent
   // frames have already arrived. Only the first muxer can consume this prefix.
   private openingVideo?: { started: number; frames: Buffer[]; bytes: number };
-  private static readonly OPENING_VIDEO_MS = 1000;
+  // Longest wait for a first audio frame before muxing video-only.
+  private static readonly AUDIO_PROBE_MS = 2500;
+  // The first muxer is built only after the audio probe, so the prefix has to
+  // outlive it. The caps leave room for 30 fps and high-bitrate cameras.
+  private static readonly OPENING_VIDEO_MS = StreamServer.AUDIO_PROBE_MS + 1000;
+  private static readonly OPENING_VIDEO_MAX_FRAMES = 120;
+  private static readonly OPENING_VIDEO_MAX_BYTES = 4 * 1024 * 1024;
 
   constructor(options: StreamServerOptions) {
     super();
@@ -1679,7 +1685,7 @@ export class StreamServer extends EventEmitter {
     // The socket stays in `pendingMuxerSockets` during this wait so it still
     // counts as a consumer (keeping the livestream alive).
     if (this.deliversAudio === undefined) {
-      const audioDeadline = Date.now() + 2500;
+      const audioDeadline = Date.now() + StreamServer.AUDIO_PROBE_MS;
       while (Date.now() < audioDeadline && this.deliversAudio === undefined) {
         if (socket.destroyed) {
           this.pendingMuxerSockets.delete(socket);
@@ -2225,8 +2231,8 @@ export class StreamServer extends EventEmitter {
           // Never trim the front of a GOP. Later frames depend on the missing pictures.
           if (
             Date.now() - opening.started > StreamServer.OPENING_VIDEO_MS ||
-            opening.frames.length >= 30 ||
-            opening.bytes + frame.length > 1024 * 1024
+            opening.frames.length >= StreamServer.OPENING_VIDEO_MAX_FRAMES ||
+            opening.bytes + frame.length > StreamServer.OPENING_VIDEO_MAX_BYTES
           ) {
             this.openingVideo = undefined;
           } else {

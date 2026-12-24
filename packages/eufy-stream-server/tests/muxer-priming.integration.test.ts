@@ -52,37 +52,43 @@ const ADTS_FRAME = Buffer.from(
   "hex",
 );
 
+const createServer = () => {
+  const mockWsClient: any = {
+    addEventListener: jest.fn().mockReturnValue(() => {}),
+    commands: {
+      device: jest.fn().mockReturnValue({
+        isLivestreaming: jest
+          .fn()
+          .mockResolvedValueOnce({ livestreaming: false })
+          .mockResolvedValue({ livestreaming: true }),
+        startLivestream: jest.fn().mockResolvedValue({}),
+        stopLivestream: jest.fn().mockResolvedValue({}),
+      }),
+    },
+  };
+
+  const server = new StreamServer({
+    port: 0,
+    host: "127.0.0.1",
+    wsClient: mockWsClient,
+    acquireStreamSlot: () => ({
+      active: true,
+      whenReady: Promise.resolve(),
+      release: jest.fn(),
+      markDelivering: jest.fn(),
+    }),
+    serialNumber: "TEST_DEVICE_123",
+  });
+
+  return { server, mockWsClient };
+};
+
 describe("muxer priming with the real JMuxer", () => {
   it.each([
     { scenario: "a mid-GOP attach", cached: false },
     { scenario: "a slow wake with cached metadata", cached: true },
   ])("keeps the fMP4 audio track after $scenario", async ({ cached }) => {
-    const mockWsClient: any = {
-      addEventListener: jest.fn().mockReturnValue(() => {}),
-      commands: {
-        device: jest.fn().mockReturnValue({
-          isLivestreaming: jest
-            .fn()
-            .mockResolvedValueOnce({ livestreaming: false })
-            .mockResolvedValue({ livestreaming: true }),
-          startLivestream: jest.fn().mockResolvedValue({}),
-          stopLivestream: jest.fn().mockResolvedValue({}),
-        }),
-      },
-    };
-
-    const server = new StreamServer({
-      port: 0,
-      host: "127.0.0.1",
-      wsClient: mockWsClient,
-      acquireStreamSlot: () => ({
-        active: true,
-        whenReady: Promise.resolve(),
-        release: jest.fn(),
-        markDelivering: jest.fn(),
-      }),
-      serialNumber: "TEST_DEVICE_123",
-    });
+    const { server, mockWsClient } = createServer();
 
     await server.start();
 
@@ -202,4 +208,83 @@ describe("muxer priming with the real JMuxer", () => {
       await server.stop();
     }
   });
+
+  it.each([15, 30])(
+    "keeps the opening picture through the audio probe at %i fps",
+    async (fps) => {
+      const { server, mockWsClient } = createServer();
+      await server.start();
+
+      let socket: net.Socket | undefined;
+      try {
+        const received: Buffer[] = [];
+        const videoHandler = mockWsClient.addEventListener.mock.calls.find(
+          (c: any[]) => c[0] === "livestream video data",
+        )[1];
+        const sendVideo = (data: Buffer) =>
+          videoHandler({
+            serialNumber: "TEST_DEVICE_123",
+            buffer: { data },
+            metadata: {
+              videoCodec: "H264",
+              videoFPS: fps,
+              videoWidth: 1920,
+              videoHeight: 1080,
+            },
+          });
+
+        jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] });
+        const attached = new Promise<void>((resolve) =>
+          server.onNextConsumerAttached(resolve),
+        );
+        socket = net.createConnection({
+          port: server.getMuxedPort()!,
+          host: "127.0.0.1",
+        });
+        socket.on("data", (chunk) => received.push(chunk as Buffer));
+        await attached;
+        await jest.advanceTimersByTimeAsync(0);
+
+        // One keyframe, then only dependent frames at the camera's real pace.
+        // No audio ever arrives, so the muxer is built once the probe expires,
+        // partway through this sequence.
+        sendVideo(Buffer.concat([SPS, PPS, IDR]));
+        const frames = Array.from({ length: fps * 3 }, (_, i) => pFrame(i));
+        for (const frame of frames) {
+          await jest.advanceTimersByTimeAsync(1000 / fps);
+          sendVideo(frame);
+        }
+        jest.useRealTimers();
+
+        // JMuxer holds the last two frames until more data arrives.
+        const expected = [IDR, ...frames.slice(0, -2)].map((nal) =>
+          nal.subarray(4),
+        );
+        const last = expected[expected.length - 1];
+        for (
+          let i = 0;
+          i < 40 && !Buffer.concat(received).includes(last);
+          i++
+        ) {
+          await wait(50);
+        }
+
+        const output = Buffer.concat(received);
+        expect(output.includes("moov")).toBe(true);
+        expect(output.includes("mp4a")).toBe(false);
+        // Every picture the decoder depends on arrives once and in order.
+        let previous = -1;
+        for (const nal of expected) {
+          const position = output.indexOf(nal);
+          expect(position).toBeGreaterThan(previous);
+          expect(output.indexOf(nal, position + 1)).toBe(-1);
+          previous = position;
+        }
+      } finally {
+        jest.useRealTimers();
+        socket?.destroy();
+        await server.stop();
+      }
+    },
+  );
 });

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Direct RTSP falls back to P2P when NAS activation fails** ([#56](https://github.com/caplaz/eufy-security-scrypted/pull/56)): If the camera rejects RTSP activation or the local endpoint cannot be set up, live view now uses the P2P stream instead of failing the request.
 - **RTSP credentials no longer leak into logs** ([#56](https://github.com/caplaz/eufy-security-scrypted/pull/56)): The detected-URL and setting-change log lines now strip the whole `user:password@` part, including passwords that contain `@`.
 - **No duplicate `start_listening` after an explicit disconnect** ([#56](https://github.com/caplaz/eufy-security-scrypted/pull/56)): The client re-subscribes on its own only after an automatic reconnect, not after the caller disconnected and connected again.
+- **Opening picture lost on cameras without usable audio** (follow-up to [#64](https://github.com/caplaz/eufy-security-scrypted/pull/64)): The first H.264 viewer waits up to 2.5 s for audio, but the opening frames were dropped after 1 s, so video-only cameras and cameras without ADTS audio stayed blank until the next keyframe. The opening frames now outlive the audio wait.
 
 ## [0.5.0] - 2026-12-01
 
