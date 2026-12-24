@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Thumbnail conversion could raise an uncaught exception**: If FFmpeg exited before reading the whole keyframe, the broken pipe was not handled. Since 0.5.1 this conversion also runs on every plugin load and stream stop. It now fails like any other conversion error and can be retried.
+- **Camera could keep streaming after the viewer left**: A viewer that disconnected in the last moments of the audio check was still counted as watching, which kept the camera awake.
+- **Shutdown could restart the camera**: A viewer still connecting while the stream server stopped could start the stream again. It then ran until the idle timeout.
 
 ## [0.5.1] - 2026-12-24
 
