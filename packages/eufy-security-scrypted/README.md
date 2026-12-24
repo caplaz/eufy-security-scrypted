@@ -66,6 +66,14 @@ When NAS activation is enabled, live viewers and snapshot captures share one act
 
 If no recent keyframe is cached, an RTSP snapshot activates the stream as needed and captures a real JPEG. Capture is bounded to 15 seconds or the requested timeout, whichever is shorter. A failed capture falls back to the existing cached-image/placeholder service, and capture resources are released. Camera and firmware support still determine the available video and audio.
 
+### 0.5.2 changes
+
+- A failed FFmpeg thumbnail conversion no longer raises an uncaught exception.
+- A viewer that disconnects while its stream is being checked no longer keeps the camera awake.
+- A viewer connecting during shutdown can no longer restart the camera stream.
+
+See the [release notes and contributor credits](../../CHANGELOG.md#052---2026-12-24).
+
 ### 0.5.1 changes
 
 - One viewer sends one start command, and a new viewer after a cancelled start gets the full cold-start retry.
