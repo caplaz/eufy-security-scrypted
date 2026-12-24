@@ -2765,7 +2765,7 @@ describe("StreamServer", () => {
 
       // Make the IDR older than the opening sequence window. Only its
       // parameter sets should survive a delayed muxer attach.
-      const clock = jest.spyOn(Date, "now").mockReturnValue(Date.now() - 2000);
+      const clock = jest.spyOn(Date, "now").mockReturnValue(Date.now() - 5000);
       try {
         fireVideo(
           Buffer.concat([START, SPS_NAL, START, PPS_NAL, START, IDR_NAL]),
