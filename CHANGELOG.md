@@ -7,13 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-24
+
 ### Fixed
 
 - **Stale "already running" reply reset the cold-start budget** ([#49](https://github.com/caplaz/eufy-security-scrypted/issues/49)): When eufy-security-ws reports a stream as running but delivers no video (seen after a stop), the plugin treated the reply as success, cleared the no-data counter and armed no timer, so recovery waited for the 18 s mid-session watchdog. The attempt now stays in the budget and is re-checked on the 10 s retry window.
 - **Direct RTSP falls back to P2P when NAS activation fails** ([#56](https://github.com/caplaz/eufy-security-scrypted/pull/56)): If the camera rejects RTSP activation or the local endpoint cannot be set up, live view now uses the P2P stream instead of failing the request.
 - **RTSP credentials no longer leak into logs** ([#56](https://github.com/caplaz/eufy-security-scrypted/pull/56)): The detected-URL and setting-change log lines now strip the whole `user:password@` part, including passwords that contain `@`.
 - **No duplicate `start_listening` after an explicit disconnect** ([#56](https://github.com/caplaz/eufy-security-scrypted/pull/56)): The client re-subscribes on its own only after an automatic reconnect, not after the caller disconnected and connected again.
-- **Opening picture lost on cameras without usable audio** (follow-up to [#64](https://github.com/caplaz/eufy-security-scrypted/pull/64)): The first H.264 viewer waits up to 2.5 s for audio, but the opening frames were dropped after 1 s, so video-only cameras and cameras without ADTS audio stayed blank until the next keyframe. The opening frames now outlive the audio wait.
+- **One viewer could start the camera twice** ([#58](https://github.com/caplaz/eufy-security-scrypted/issues/58), [#59](https://github.com/caplaz/eufy-security-scrypted/pull/59)): With cached audio and video metadata, a single viewer could send two start commands and use up the cold-start retry before any video arrived. Overlapping requests now wait for the current one and send another start only when the stream slot has to change.
+- **Cold-start retries and audio lost on slow wakes** ([#60](https://github.com/caplaz/eufy-security-scrypted/pull/60)): A new viewer after a cancelled start gets the full retry budget again, and the switch to video-only output now counts only time with live video, so a battery camera that wakes slowly keeps its audio. A metadata timeout hands the stream to the background once instead of twice.
+- **First H.264 keyframe dropped during probing** ([#60](https://github.com/caplaz/eufy-security-scrypted/pull/60)): FFmpeg now keeps H.264 packets while it probes and analyzes 200 ms instead of 2 s, so live view starts sooner. H.265 probing is unchanged.
+- **Blank H.264 view until the next keyframe** ([#62](https://github.com/caplaz/eufy-security-scrypted/issues/62), [#64](https://github.com/caplaz/eufy-security-scrypted/pull/64), [#65](https://github.com/caplaz/eufy-security-scrypted/pull/65)): The first viewer of a session now receives the opening keyframe and the frames after it, including when the camera has no usable audio and the muxer waits up to 2.5 s to find out. Those saved frames play back quickly before live video continues.
+
+### Changed
+
+- **Faster camera thumbnails** ([#61](https://github.com/caplaz/eufy-security-scrypted/issues/61), [#60](https://github.com/caplaz/eufy-security-scrypted/pull/60), [#63](https://github.com/caplaz/eufy-security-scrypted/pull/63)): Requests for the same keyframe share one JPEG conversion. The conversion now runs when a stream stops or a saved frame is restored, so the first dashboard request does not wait for FFmpeg. This adds one background conversion per stream stop and per restored frame.
+
+### Contributors
+
+Thanks to [@dannysteenman](https://github.com/dannysteenman) for the cold-start, first-picture, and thumbnail work in this release, including the reproductions and benchmarks.
 
 ## [0.5.0] - 2026-12-01
 

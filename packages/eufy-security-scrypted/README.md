@@ -66,6 +66,16 @@ When NAS activation is enabled, live viewers and snapshot captures share one act
 
 If no recent keyframe is cached, an RTSP snapshot activates the stream as needed and captures a real JPEG. Capture is bounded to 15 seconds or the requested timeout, whichever is shorter. A failed capture falls back to the existing cached-image/placeholder service, and capture resources are released. Camera and firmware support still determine the available video and audio.
 
+### 0.5.1 changes
+
+- One viewer sends one start command, and a new viewer after a cancelled start gets the full cold-start retry.
+- H.264 live view starts sooner and keeps the opening picture, including on cameras without usable audio. The saved frames play back quickly before live video continues.
+- Battery cameras that wake slowly keep their audio track.
+- Thumbnails are converted when a stream stops or the plugin reloads, so the first request does not wait for FFmpeg.
+- Direct RTSP falls back to P2P when NAS activation fails, and RTSP credentials are removed from logs.
+
+See the [release notes and contributor credits](../../CHANGELOG.md#051---2026-12-24).
+
 ### 0.5.0 changes
 
 - Direct RTSP streaming for cameras with NAS/RTSP enabled; live views and snapshots share one activation and skip the HomeBase P2P slot.
@@ -182,6 +192,6 @@ See the [architecture guide](ARCHITECTURE.md) for code ownership and the [client
 
 ## Credits and license
 
-Built on [eufy-security-ws](https://github.com/bropat/eufy-security-ws) by [@bropat](https://github.com/bropat) and [Scrypted](https://www.scrypted.app/). Thanks to [@resonaura](https://github.com/resonaura) for direct RTSP streaming and to [@Konstantin-mp](https://github.com/Konstantin-mp) for the reconnect and HomeBase prebuffer fixes in 0.5.0, and to [@realAbitbol](https://github.com/realAbitbol), [@engim4-git](https://github.com/engim4-git), and [@jeepster5](https://github.com/jeepster5) for the fixes and diagnostics included in 0.4.1; see the [changelog](../../CHANGELOG.md) for other contributors.
+Built on [eufy-security-ws](https://github.com/bropat/eufy-security-ws) by [@bropat](https://github.com/bropat) and [Scrypted](https://www.scrypted.app/). Thanks to [@dannysteenman](https://github.com/dannysteenman) for the cold-start, first-picture, and thumbnail work in 0.5.1, to [@resonaura](https://github.com/resonaura) for direct RTSP streaming and to [@Konstantin-mp](https://github.com/Konstantin-mp) for the reconnect and HomeBase prebuffer fixes in 0.5.0, and to [@realAbitbol](https://github.com/realAbitbol), [@engim4-git](https://github.com/engim4-git), and [@jeepster5](https://github.com/jeepster5) for the fixes and diagnostics included in 0.4.1; see the [changelog](../../CHANGELOG.md) for other contributors.
 
 [MIT License](LICENSE).
