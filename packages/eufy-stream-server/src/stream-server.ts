@@ -468,10 +468,13 @@ export class StreamServer extends EventEmitter {
   private openingVideo?: { started: number; frames: Buffer[]; bytes: number };
   // Longest wait for a first audio frame before muxing video-only.
   private static readonly AUDIO_PROBE_MS = 2500;
+  // Extra wait once AAC-ELD has arrived but its converter is still starting.
+  private static readonly ELD_STARTUP_MS = 2000;
   // The first muxer is built only after the audio probe, so the prefix has to
   // outlive it. The caps leave room for 30 fps and high-bitrate cameras.
-  private static readonly OPENING_VIDEO_MS = StreamServer.AUDIO_PROBE_MS + 1000;
-  private static readonly OPENING_VIDEO_MAX_FRAMES = 120;
+  private static readonly OPENING_VIDEO_MS =
+    StreamServer.AUDIO_PROBE_MS + StreamServer.ELD_STARTUP_MS + 1000;
+  private static readonly OPENING_VIDEO_MAX_FRAMES = 180;
   private static readonly OPENING_VIDEO_MAX_BYTES = 4 * 1024 * 1024;
 
   constructor(options: StreamServerOptions) {
@@ -1006,17 +1009,19 @@ export class StreamServer extends EventEmitter {
           audioFrameCount++;
         }
 
-        if (this.audioMetadata?.audioCodec === "AAC_ELD") {
-          this.transcodeEldAudio(audioBuffer);
-          return;
-        }
-
         // Most cameras deliver AAC pre-wrapped in ADTS — JMuxer consumes ADTS
         // directly. Anything else (e.g. AudioSpecificConfig, the 2-byte codec
         // config packet that arrives ahead of the first frame) is dropped
         // because synthesizing an ADTS header without the real sample
         // rate/channel count would produce a stream the decoder misinterprets.
         const isAdts = this.isAdtsFrame(audioBuffer);
+
+        // Raw AAC-ELD never matches the ADTS check, so go by the frame first
+        // and use the label only for what cannot be muxed directly.
+        if (!isAdts && this.audioMetadata?.audioCodec === "AAC_ELD") {
+          this.transcodeEldAudio(audioBuffer);
+          return;
+        }
 
         // Only a real ADTS frame counts as "this camera delivers audio". JMuxer
         // `both` mode never emits a byte until it has an actual audio SAMPLE, so
@@ -1026,9 +1031,10 @@ export class StreamServer extends EventEmitter {
         // is detected as video-only and muxed in `video` mode instead. Set this
         // before the no-muxer early-return so detection works even when the
         // first ADTS frame arrives before any muxer client has attached.
-        if (isAdts) this.deliversAudio = true;
-
-        if (isAdts) this.feedMuxerAudio(audioBuffer);
+        if (isAdts) {
+          this.deliversAudio = true;
+          this.feedMuxerAudio(audioBuffer);
+        }
       },
       {
         source: "device",
@@ -1057,6 +1063,8 @@ export class StreamServer extends EventEmitter {
     const { ffmpegPath } = this.options;
     if (!ffmpegPath) return;
     if (!this.eldTranscoder) {
+      // A frame can still arrive after the stream was told to stop.
+      if (!this.livestreamIntendedState) return;
       if (
         !this.muxerStreams.size &&
         !this.pendingMuxerSockets.size &&
@@ -1072,6 +1080,9 @@ export class StreamServer extends EventEmitter {
           this.deliversAudio = true;
           // JMuxer otherwise times audio by the video frame rate.
           this.feedMuxerAudio(adts, TRANSCODED_FRAME_MS);
+        },
+        onFailure: () => {
+          this.deliversAudio = false;
         },
       });
     }
@@ -1266,12 +1277,12 @@ export class StreamServer extends EventEmitter {
    * recycles. Idempotent — emits only on an actual state change.
    */
   private setLivestreamActual(active: boolean): void {
+    // Audio can arrive before any video, so stop the converter even if the
+    // stream never became active.
+    if (!active) this.stopEldTranscoder();
     if (this.livestreamActualState === active) return;
     this.livestreamActualState = active;
-    if (!active) {
-      this.openingVideo = undefined;
-      this.stopEldTranscoder();
-    }
+    if (!active) this.openingVideo = undefined;
     if (active) {
       // We're delivering video now — protect our HomeBase slot from being
       // preempted by another camera's (e.g. grid-preview) live request.
@@ -1743,7 +1754,11 @@ export class StreamServer extends EventEmitter {
     // counts as a consumer (keeping the livestream alive).
     if (this.deliversAudio === undefined) {
       const audioDeadline = Date.now() + StreamServer.AUDIO_PROBE_MS;
-      while (Date.now() < audioDeadline && this.deliversAudio === undefined) {
+      while (
+        this.deliversAudio === undefined &&
+        Date.now() <
+          audioDeadline + (this.eldTranscoder ? StreamServer.ELD_STARTUP_MS : 0)
+      ) {
         if (socket.destroyed) {
           this.pendingMuxerSockets.delete(socket);
           return;

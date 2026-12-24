@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EldAudioTranscoder } from "../src/eld-audio-transcoder";
 import { StreamServer } from "../src/stream-server";
 import { ELD_TONE_FRAMES } from "./fixtures/aac-eld-tone";
 import { wait } from "./test-utils";
@@ -24,6 +25,12 @@ const SERIAL = "TEST_DEVICE_123";
 // The reported camera runs at 24 fps. JMuxer would time audio by that rate.
 const FPS = 24;
 const ACCESS_UNIT = Buffer.from([0, 0, 0, 1, 9]);
+
+const PICTURE = Buffer.from(
+  "000000016742e01e9a7405037800000001" + "68ce3c80000000016588840033fffef6f0",
+  "hex",
+);
+const DEPENDENT = Buffer.from("00000001419a0118ffeedd", "hex");
 
 function hasFfmpeg(): boolean {
   try {
@@ -189,15 +196,61 @@ const connect = async (server: StreamServer) => {
       rmSync(directory, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it("waits for a converter that is still starting", async () => {
+    // Audio begins near the end of the 2.5 s probe and FFmpeg needs longer.
+    const { server, sendVideo, sendAudio } = await createServer(
+      jest.fn(async () => {
+        await wait(500);
+        return "ffmpeg";
+      }),
+    );
+    let socket: net.Socket | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    try {
+      const client = await connect(server);
+      socket = client.socket;
+      sendVideo(PICTURE);
+      let i = 0;
+      timer = setInterval(() => {
+        sendVideo(DEPENDENT);
+        if (i++ > 75) sendAudio(ELD_TONE_FRAMES[i % ELD_TONE_FRAMES.length]);
+      }, 30);
+      for (let n = 0; n < 100 && !client.received.length; n++) await wait(50);
+      expect(Buffer.concat(client.received).includes("mp4a")).toBe(true);
+    } finally {
+      clearInterval(timer);
+      socket?.destroy();
+      await server.stop();
+    }
+  }, 15_000);
+
+  it("stops promising audio when the converter dies mid-session", async () => {
+    const { server, sendVideo, sendAudio } = await createServer(
+      jest.fn().mockReturnValue("ffmpeg"),
+    );
+    let socket: net.Socket | undefined;
+    try {
+      ({ socket } = await connect(server));
+      sendVideo(PICTURE);
+      for (let i = 0; i < 100 && server.getAudioStatus() !== "aac"; i++) {
+        sendAudio(ELD_TONE_FRAMES[i % ELD_TONE_FRAMES.length]);
+        await wait(30);
+      }
+      expect(server.getAudioStatus()).toBe("aac");
+      (server as any).eldTranscoder.child.kill("SIGKILL");
+      for (let i = 0; i < 40 && server.getAudioStatus() === "aac"; i++) {
+        await wait(25);
+      }
+      expect(server.getAudioStatus()).toBe("none");
+    } finally {
+      socket?.destroy();
+      await server.stop();
+    }
+  });
 });
 
 describe("AAC-ELD audio without a usable converter", () => {
-  const PICTURE = Buffer.from(
-    "000000016742e01e9a7405037800000001" + "68ce3c80000000016588840033fffef6f0",
-    "hex",
-  );
-  const DEPENDENT = Buffer.from("00000001419a0118ffeedd", "hex");
-
   it("still serves video when FFmpeg cannot start", async () => {
     const ffmpegPath = jest.fn().mockReturnValue("/nonexistent/ffmpeg");
     const { server, sendVideo, sendAudio } = await createServer(ffmpegPath);
@@ -232,6 +285,58 @@ describe("AAC-ELD audio without a usable converter", () => {
       await wait(20);
       expect(ffmpegPath).not.toHaveBeenCalled();
     } finally {
+      await server.stop();
+    }
+  });
+
+  it("gives up when FFmpeg stops reading instead of dropping frames", async () => {
+    const onFailure = jest.fn();
+    const transcoder = new EldAudioTranscoder({
+      ffmpegPath: () => new Promise<string>(() => {}),
+      logger: { warn: jest.fn() } as any,
+      onFrame: jest.fn(),
+      onFailure,
+    });
+    // Two minutes of audio, far beyond the buffer.
+    for (let i = 0; i < 4000; i++) {
+      transcoder.write(ELD_TONE_FRAMES[i % ELD_TONE_FRAMES.length]);
+    }
+    expect(onFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not restart the converter for a frame that arrives after a stop", async () => {
+    const ffmpegPath = jest.fn().mockReturnValue("/nonexistent/ffmpeg");
+    const { server, sendVideo, sendAudio } = await createServer(ffmpegPath);
+    let socket: net.Socket | undefined;
+    try {
+      ({ socket } = await connect(server));
+      sendVideo(PICTURE);
+      sendAudio(ELD_TONE_FRAMES[0]);
+      expect(ffmpegPath).toHaveBeenCalledTimes(1);
+
+      // The state a slot revoke leaves behind: stopped, viewer still attached.
+      (server as any).livestreamIntendedState = false;
+      (server as any).setLivestreamActual(false);
+      sendAudio(ELD_TONE_FRAMES[1]);
+      expect(ffmpegPath).toHaveBeenCalledTimes(1);
+    } finally {
+      socket?.destroy();
+      await server.stop();
+    }
+  });
+
+  it("muxes ADTS frames directly even when they are labelled AAC-ELD", async () => {
+    const ffmpegPath = jest.fn().mockReturnValue("/nonexistent/ffmpeg");
+    const { server, sendVideo, sendAudio } = await createServer(ffmpegPath);
+    let socket: net.Socket | undefined;
+    try {
+      ({ socket } = await connect(server));
+      sendVideo(PICTURE);
+      sendAudio(Buffer.from("fff16040017ffc0102030405", "hex"));
+      expect(server.getAudioStatus()).toBe("aac");
+      expect(ffmpegPath).not.toHaveBeenCalled();
+    } finally {
+      socket?.destroy();
       await server.stop();
     }
   });

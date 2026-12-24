@@ -18,7 +18,11 @@ const FRAME_MS = 30;
 const ELD_CONFIG = Buffer.from([0xf8, 0xec, 0x30, 0x00]);
 
 const FLV_HEADER = Buffer.from("464c5601040000000900000000", "hex");
-/** Drop input rather than build up delay if FFmpeg stops reading. */
+/**
+ * About 15 seconds of audio. An FFmpeg this far behind has stalled. Give up
+ * rather than drop frames: ADTS output has no timestamps, so a gap would leave
+ * the sound permanently ahead of the video.
+ */
 const MAX_BUFFERED_BYTES = 64 * 1024;
 
 /** Duration of one transcoded AAC-LC frame (1024 samples at 16 kHz). */
@@ -48,6 +52,8 @@ export interface EldAudioTranscoderOptions {
   logger: Logger<ILogObj>;
   /** Receives one complete ADTS AAC-LC frame at a time. */
   onFrame: (adtsFrame: Buffer) => void;
+  /** Called once if conversion fails; not called after `stop()`. */
+  onFailure: () => void;
 }
 
 /**
@@ -68,13 +74,14 @@ export class EldAudioTranscoder {
 
   write(frame: Buffer): void {
     if (this.closed) return;
-    // Advance the clock for dropped frames too, so timestamps stay truthful.
-    const timestampMs = this.frames++ * FRAME_MS;
     const stdin = this.child?.stdin;
     const buffered = stdin ? stdin.writableLength : this.pendingBytes;
-    if (buffered + frame.length > MAX_BUFFERED_BYTES) return;
+    if (buffered > MAX_BUFFERED_BYTES) {
+      this.fail("FFmpeg stopped reading");
+      return;
+    }
 
-    const tag = flvAudioTag(1, frame, timestampMs);
+    const tag = flvAudioTag(1, frame, this.frames++ * FRAME_MS);
     if (stdin) {
       stdin.write(tag);
     } else {
@@ -176,5 +183,6 @@ export class EldAudioTranscoder {
     this.options.logger.warn(
       `AAC-ELD audio conversion stopped, continuing without audio: ${reason}`,
     );
+    this.options.onFailure();
   }
 }
