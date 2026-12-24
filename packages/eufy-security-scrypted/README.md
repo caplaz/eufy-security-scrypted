@@ -50,7 +50,7 @@ Other device settings are generated from the properties and metadata exposed by 
 
 ## Video, audio, and snapshots
 
-The plugin receives decrypted livestream data over WebSocket and exposes local TCP inputs to Scrypted/FFmpeg. The normal muxed path produces fragmented MP4 with native H.264 or H.265 video and usable ADTS AAC audio. Cameras without usable audio can use video-only output. Audio channels, resolution, frame rate, and startup time depend on the device and upstream session.
+The plugin receives decrypted livestream data over WebSocket and exposes local TCP inputs to Scrypted/FFmpeg. The normal muxed path produces fragmented MP4 with native H.264 or H.265 video and usable ADTS AAC audio. AAC-ELD audio, sent by some battery cameras such as the eufyCam 2C, is converted to AAC-LC with FFmpeg while the stream is active. Cameras without usable audio can use video-only output. Audio channels, resolution, frame rate, and startup time depend on the device and upstream session.
 
 Several viewers can share a camera's stream. A shared HomeBase is coordinated as a single camera-stream slot: a live request may preempt another camera after its warm-up guard, while background thumbnail work never interrupts a holder. Opening many battery cameras at once can therefore cause contention. When consumers leave, the upstream session can linger briefly rather than stopping on every Rebroadcast reconnect.
 

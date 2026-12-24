@@ -12,6 +12,10 @@
  * per-HomeBase stream slot, and a cached last keyframe for snapshots.
  */
 
+import {
+  EldAudioTranscoder,
+  TRANSCODED_FRAME_MS,
+} from "./eld-audio-transcoder";
 import * as net from "node:net";
 import { EventEmitter } from "node:events";
 import { Duplex } from "node:stream";
@@ -58,6 +62,11 @@ export interface StreamServerOptions {
    * metadata replaces this hint as soon as the first frame arrives.
    */
   initialVideoCodec?: "H264" | "H265";
+  /**
+   * Resolves the FFmpeg binary used to convert AAC-ELD camera audio to AAC-LC.
+   * Without it, cameras that send AAC-ELD are served video-only.
+   */
+  ffmpegPath?: () => string | Promise<string>;
   /**
    * Optional gate for the shared HomeBase stream slot. A Eufy HomeBase serves
    * only one camera P2P stream at a time, so the device layer injects this to
@@ -124,10 +133,11 @@ export interface MetadataBootstrapWaiter {
 export class StreamServer extends EventEmitter {
   private logger: Logger<ILogObj>;
   private options: Required<
-    Omit<StreamServerOptions, "logger" | "acquireStreamSlot">
+    Omit<StreamServerOptions, "logger" | "acquireStreamSlot" | "ffmpegPath">
   > & {
     logger?: Logger<ILogObj>;
     acquireStreamSlot?: StreamServerOptions["acquireStreamSlot"];
+    ffmpegPath?: StreamServerOptions["ffmpegPath"];
   };
   private server?: net.Server;
   private muxedServer?: net.Server;
@@ -418,6 +428,9 @@ export class StreamServer extends EventEmitter {
     lastFrameTime: null as Date | null,
   };
 
+  /** Converts AAC-ELD audio for the current P2P session, when needed. */
+  private eldTranscoder?: EldAudioTranscoder;
+
   // Snapshot capture state
   private snapshotResolvers: Array<{
     resolve: (buffer: Buffer) => void;
@@ -455,10 +468,13 @@ export class StreamServer extends EventEmitter {
   private openingVideo?: { started: number; frames: Buffer[]; bytes: number };
   // Longest wait for a first audio frame before muxing video-only.
   private static readonly AUDIO_PROBE_MS = 2500;
+  // Extra wait once AAC-ELD has arrived but its converter is still starting.
+  private static readonly ELD_STARTUP_MS = 2000;
   // The first muxer is built only after the audio probe, so the prefix has to
   // outlive it. The caps leave room for 30 fps and high-bitrate cameras.
-  private static readonly OPENING_VIDEO_MS = StreamServer.AUDIO_PROBE_MS + 1000;
-  private static readonly OPENING_VIDEO_MAX_FRAMES = 120;
+  private static readonly OPENING_VIDEO_MS =
+    StreamServer.AUDIO_PROBE_MS + StreamServer.ELD_STARTUP_MS + 1000;
+  private static readonly OPENING_VIDEO_MAX_FRAMES = 180;
   private static readonly OPENING_VIDEO_MAX_BYTES = 4 * 1024 * 1024;
 
   constructor(options: StreamServerOptions) {
@@ -473,6 +489,7 @@ export class StreamServer extends EventEmitter {
       serialNumber: options.serialNumber,
       initialVideoCodec: options.initialVideoCodec ?? "H264",
       acquireStreamSlot: options.acquireStreamSlot,
+      ffmpegPath: options.ffmpegPath,
     };
 
     this.hintedVideoCodec = options.initialVideoCodec;
@@ -992,12 +1009,19 @@ export class StreamServer extends EventEmitter {
           audioFrameCount++;
         }
 
-        // Eufy delivers AAC pre-wrapped in ADTS — JMuxer consumes ADTS
+        // Most cameras deliver AAC pre-wrapped in ADTS — JMuxer consumes ADTS
         // directly. Anything else (e.g. AudioSpecificConfig, the 2-byte codec
         // config packet that arrives ahead of the first frame) is dropped
         // because synthesizing an ADTS header without the real sample
         // rate/channel count would produce a stream the decoder misinterprets.
         const isAdts = this.isAdtsFrame(audioBuffer);
+
+        // Raw AAC-ELD never matches the ADTS check, so go by the frame first
+        // and use the label only for what cannot be muxed directly.
+        if (!isAdts && this.audioMetadata?.audioCodec === "AAC_ELD") {
+          this.transcodeEldAudio(audioBuffer);
+          return;
+        }
 
         // Only a real ADTS frame counts as "this camera delivers audio". JMuxer
         // `both` mode never emits a byte until it has an actual audio SAMPLE, so
@@ -1007,22 +1031,9 @@ export class StreamServer extends EventEmitter {
         // is detected as video-only and muxed in `video` mode instead. Set this
         // before the no-muxer early-return so detection works even when the
         // first ADTS frame arrives before any muxer client has attached.
-        if (isAdts) this.deliversAudio = true;
-
-        if (this.muxerStreams.size === 0) {
-          return;
-        }
-
-        if (!isAdts) {
-          return;
-        }
-
-        for (const { muxer } of this.muxerStreams.values()) {
-          try {
-            muxer.feed({ audio: audioBuffer });
-          } catch (e) {
-            this.logger.warn(`Muxer audio feed error: ${e}`);
-          }
+        if (isAdts) {
+          this.deliversAudio = true;
+          this.feedMuxerAudio(audioBuffer);
         }
       },
       {
@@ -1030,6 +1041,57 @@ export class StreamServer extends EventEmitter {
         serialNumber: this.options.serialNumber,
       },
     );
+  }
+
+  private feedMuxerAudio(audio: Buffer, duration?: number): void {
+    for (const { muxer } of this.muxerStreams.values()) {
+      try {
+        muxer.feed({ audio, duration });
+      } catch (e) {
+        this.logger.warn(`Muxer audio feed error: ${e}`);
+      }
+    }
+  }
+
+  /**
+   * ADTS cannot carry AAC-ELD, so convert it to AAC-LC first. The converter
+   * starts only for a viewer and lasts until the P2P session ends. Audio counts
+   * as delivered once a converted frame exists, so a failed conversion leaves
+   * the camera video-only.
+   */
+  private transcodeEldAudio(frame: Buffer): void {
+    const { ffmpegPath } = this.options;
+    if (!ffmpegPath) return;
+    if (!this.eldTranscoder) {
+      // A frame can still arrive after the stream was told to stop.
+      if (!this.livestreamIntendedState) return;
+      if (
+        !this.muxerStreams.size &&
+        !this.pendingMuxerSockets.size &&
+        !this.metadataBootstrapConsumers
+      ) {
+        return;
+      }
+      this.logger.info("Converting AAC-ELD camera audio to AAC-LC");
+      this.eldTranscoder = new EldAudioTranscoder({
+        ffmpegPath,
+        logger: this.logger,
+        onFrame: (adts) => {
+          this.deliversAudio = true;
+          // JMuxer otherwise times audio by the video frame rate.
+          this.feedMuxerAudio(adts, TRANSCODED_FRAME_MS);
+        },
+        onFailure: () => {
+          this.deliversAudio = false;
+        },
+      });
+    }
+    this.eldTranscoder.write(frame);
+  }
+
+  private stopEldTranscoder(): void {
+    this.eldTranscoder?.stop();
+    this.eldTranscoder = undefined;
   }
 
   /**
@@ -1215,6 +1277,9 @@ export class StreamServer extends EventEmitter {
    * recycles. Idempotent — emits only on an actual state change.
    */
   private setLivestreamActual(active: boolean): void {
+    // Audio can arrive before any video, so stop the converter even if the
+    // stream never became active.
+    if (!active) this.stopEldTranscoder();
     if (this.livestreamActualState === active) return;
     this.livestreamActualState = active;
     if (!active) this.openingVideo = undefined;
@@ -1689,7 +1754,11 @@ export class StreamServer extends EventEmitter {
     // counts as a consumer (keeping the livestream alive).
     if (this.deliversAudio === undefined) {
       const audioDeadline = Date.now() + StreamServer.AUDIO_PROBE_MS;
-      while (Date.now() < audioDeadline && this.deliversAudio === undefined) {
+      while (
+        this.deliversAudio === undefined &&
+        Date.now() <
+          audioDeadline + (this.eldTranscoder ? StreamServer.ELD_STARTUP_MS : 0)
+      ) {
         if (socket.destroyed) {
           this.pendingMuxerSockets.delete(socket);
           return;
@@ -2021,6 +2090,7 @@ export class StreamServer extends EventEmitter {
       this.audioEventRemover = undefined;
       this.logger.debug("WebSocket audio event listener removed");
     }
+    this.stopEldTranscoder();
 
     // Tear down all in-process muxers and disconnect their clients
     for (const [socket, { muxer }] of this.muxerStreams) {
@@ -2352,6 +2422,7 @@ export class StreamServer extends EventEmitter {
     // forward would advertise and configure a non-existent track.
     this.deliversAudio = undefined;
     this.audioMetadata = null;
+    this.stopEldTranscoder();
   }
 
   /** Whether metadata has been confirmed by video data for this P2P session. */

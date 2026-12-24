@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Audio for cameras that send AAC-ELD** ([#57](https://github.com/caplaz/eufy-security-scrypted/issues/57)): Some battery cameras, such as the eufyCam 2C, send raw AAC-ELD, which the fMP4 output cannot carry, so live view and recordings had no sound. That audio is now converted to AAC-LC with one FFmpeg process per active stream. Video is still not re-encoded, other cameras keep their direct audio path, and a failed conversion leaves the stream video-only.
+
 ## [0.5.2] - 2026-12-24
 
 ### Fixed

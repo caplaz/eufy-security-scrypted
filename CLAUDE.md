@@ -63,7 +63,7 @@ Entry point: `packages/eufy-security-scrypted/src/main.ts` exports `EufySecurity
 
 ### eufy-stream-server
 
-TCP stream server with raw-video and local fMP4 endpoints. `StreamServer` → `ConnectionManager` (tracks clients) + `H264Parser` (NAL unit detection/keyframe extraction for both H.264 and H.265/HEVC). Receives filtered video/audio events from `EufyWebSocketClient`, forwards raw video to TCP clients, and uses JMuxer for fMP4 with usable AAC audio. Caches SPS/PPS (H.264) or VPS/SPS/PPS (H.265) parameter sets and prepends them to new TCP connections so downstream consumers can initialize without waiting for repeated parameter sets. New muxers are also primed from that cache. The optional H.264 compatibility relay uses FFmpeg; raw/native muxing does not transcode.
+TCP stream server with raw-video and local fMP4 endpoints. `StreamServer` → `ConnectionManager` (tracks clients) + `H264Parser` (NAL unit detection/keyframe extraction for both H.264 and H.265/HEVC). Receives filtered video/audio events from `EufyWebSocketClient`, forwards raw video to TCP clients, and uses JMuxer for fMP4 with usable AAC audio. Caches SPS/PPS (H.264) or VPS/SPS/PPS (H.265) parameter sets and prepends them to new TCP connections so downstream consumers can initialize without waiting for repeated parameter sets. New muxers are also primed from that cache. The optional H.264 compatibility relay uses FFmpeg; raw/native muxing does not transcode video. `EldAudioTranscoder` converts AAC-ELD camera audio to AAC-LC with FFmpeg.
 
 ## Commands
 

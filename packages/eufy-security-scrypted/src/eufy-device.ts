@@ -1177,6 +1177,7 @@ export class EufyDevice
       wsClient: this.wsClient,
       serialNumber: this.serialNumber,
       initialVideoCodec,
+      ffmpegPath: () => sdk.mediaManager.getFFmpegPath(),
       // Serialize streaming across cameras on the same HomeBase (one P2P
       // stream at a time). Live always wins (preempting); background
       // (thumbnail refresh) is denied while the slot is busy.
