@@ -10,6 +10,7 @@
  *  - Handling GOT_RTSP_URL events
  */
 
+import { FFmpegUtils } from "../../src/utils/ffmpeg-utils";
 import { EufyDevice } from "../../src/eufy-device";
 import {
   DEVICE_EVENTS,
@@ -538,6 +539,33 @@ describe("EufyDevice Direct RTSP Streaming", () => {
       expect(takePicture).toHaveBeenCalledTimes(1);
       expect(mockApi.isRtspLivestreaming).not.toHaveBeenCalled();
       expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it("prepares the final P2P frame on stop without opening RTSP", async () => {
+      const server = (device as any).streamServer;
+      const data = Buffer.from("final keyframe");
+      server.getCachedKeyframe.mockReturnValue({
+        data,
+        codec: "H264",
+        ageMs: 100,
+      });
+      const convert = jest
+        .spyOn(FFmpegUtils, "convertH264ToJPEG")
+        .mockResolvedValue(JPEG);
+      try {
+        const [, inactive] = server.on.mock.calls.find(
+          ([event]: string[]) => event === "livestreamInactive",
+        );
+        inactive();
+        expect(convert).toHaveBeenCalledWith(data, 2, "H264");
+        await expect(device.takePicture()).resolves.toMatchObject({
+          obj: JPEG,
+        });
+        expect(convert).toHaveBeenCalledTimes(1);
+        expect(spawn).not.toHaveBeenCalled();
+      } finally {
+        convert.mockRestore();
+      }
     });
 
     it("waits for initial properties before selecting the cold snapshot source", async () => {
